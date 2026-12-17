@@ -8,6 +8,8 @@ name: Whyred Kernel 4.19 - MultiSU + NoMount + CIP + BBR + BORE + Maple
 #   KowSU    v3.3.2-33-g05fa1d8f (32800) com.kowx712.supermanager
 #   FinaSU   v2.0.6 (33434)              me.yuki.fina  (fitur khusus FinaSU tidak didukung driver ini)
 # Versi driver yang dilaporkan otomatis mengikuti manager yang terdeteksi.
+# versionCode manager = versi ksud di APK-nya (sama-sama 30000 + jumlah commit repo masing-masing); dikunci di env VER_* dan
+# dibandingkan dengan upstream oleh langkah "Cek versi manager vs upstream". Perbarui VER_* bila APK manager diperbarui.
 # Langkah lain (CIP, Maya, Reflex/SSG, SUSFS Jack v2.4.0, NoMount, fgetpriority, BBR, BORE, Maple) sama seperti sebelumnya.
 
 on:
@@ -1907,6 +1909,36 @@ jobs:
           test -f drivers/kernelsu/Kconfig
           test -f drivers/kernelsu/ksu.c
 
+      - name: Cek versi manager vs upstream (informasi, tidak menggagalkan build)
+        run: |
+          set +e
+          # versionCode APK manager DAN ksud di dalamnya dihitung dengan rumus yang sama per repo:
+          # 30000 + jumlah commit (git rev-list --count), lihat manager/build.gradle.kts dan userspace/ksud/build.rs.
+          # Driver melaporkan nilai yang dikunci di env VER_*. Langkah ini hanya membandingkan VER_* dengan upstream
+          # dan memberi peringatan bila tidak cocok dengan rilis terakhir maupun HEAD (peringatan, bukan error).
+          cmp_ver() {
+            local name="$1" url="$2" have="$3" tag_have="$4" d tag tag_n head_n head_d
+            d="$(mktemp -d)"
+            if ! git clone -q --bare --filter=blob:none "$url" "$d" 2>/dev/null; then
+              echo "::warning::${name}: repo upstream tidak bisa diambil, pengecekan versi dilewati"; rm -rf "$d"; return 0
+            fi
+            head_n="$(git -C "$d" rev-list --count HEAD)"
+            head_d="$(git -C "$d" describe --tags --always HEAD 2>/dev/null)"
+            tag="$(git -C "$d" describe --tags --abbrev=0 HEAD 2>/dev/null)"
+            tag_n="$(git -C "$d" rev-list --count "$tag" 2>/dev/null)"
+            printf '%-8s dikunci=%s (%s) | rilis %s=%s | HEAD %s=%s\n' "$name" "$have" "$tag_have" \
+              "${tag:-?}" "$((30000 + ${tag_n:-0}))" "$head_d" "$((30000 + ${head_n:-0}))"
+            if [ "$have" != "$((30000 + ${head_n:-0}))" ] && [ "$have" != "$((30000 + ${tag_n:-0}))" ]; then
+              echo "::warning::${name}: versi dikunci ${have} tidak sama dengan rilis terakhir (${tag}) maupun HEAD (${head_d}). Samakan VER_* dengan versionCode APK manager yang dipasang."
+            fi
+            rm -rf "$d"
+          }
+          echo "== Versi manager (= versi ksud di dalam APK) yang dikunci vs upstream =="
+          cmp_ver KernelSU https://github.com/tiann/KernelSU.git    "$VER_KSU_CODE"    "$VER_KSU_FULL"
+          cmp_ver KowSU    https://github.com/KOWX712/KernelSU.git  "$VER_KOWSU_CODE"  "$VER_KOWSU_FULL"
+          cmp_ver FinaSU   https://github.com/LyraVoid/FinaSU.git   "$VER_FINASU_CODE" "$VER_FINASU_FULL"
+          exit 0
+
       - name: Pastikan SUSFS bawaan driver lengkap (tanpa patch sisi-KernelSU eksternal)
         if: ${{ env.SUSFS_ENABLE == 'true' }}
         working-directory: kernel
@@ -1936,7 +1968,8 @@ jobs:
             if grep -qE "#[[:space:]]*define[[:space:]]+${c}\b" $HDRS; then :; else echo "::error::${c} dipakai driver tetapi tidak didefinisikan oleh patch SUSFS"; MISS=1; fi
           done
           echo "== Fungsi susfs_* yang dipanggil driver tetapi tidak dideklarasikan di header kernel (informasi) =="
-          for f in $(grep -rhoE '\bsusfs_[a-z0-9_]+[[:space:]]*\(' KernelSU/kernel | tr -d ' (' | sort -u); do
+          # Komentar // dibuang dulu (mis. setuid_hook.c:94 hanya komentar) agar tidak jadi peringatan palsu.
+          for f in $(grep -rh 'susfs_' KernelSU/kernel | sed 's#//.*##' | grep -oE '\bsusfs_[a-z0-9_]+[[:space:]]*\(' | tr -d ' (' | sort -u); do
             grep -qE "\b${f}\b" $HDRS && continue
             grep -rqE "^[A-Za-z_][A-Za-z0-9_ \*]*[[:space:]\*]${f}[[:space:]]*\(" KernelSU/kernel && continue
             echo "::warning::${f}() dipanggil driver tetapi tidak ada di header SUSFS kernel maupun didefinisikan di driver"
@@ -3382,6 +3415,20 @@ jobs:
             grep -qE -- "-D${kv}( |\$)" "$C" || { echo "::error::-D${kv} tidak dipakai compiler"; exit 1; }
             echo "OK      ${kv}"
           done
+          # Manager menolak kernel bila UAPI berbeda (isManager butuh kernelUAPI == managerUAPI). Ketiga manager saat ini UAPI 7.
+          if grep -qE 'KERNEL_SU_UAPI_VERSION = 7;' KernelSU/uapi/supercall.h; then
+            echo "OK      UAPI 7 (sama dengan KernelSU, KowSU, FinaSU saat ini)"
+          else
+            echo "::error::UAPI driver bukan 7"; exit 1
+          fi
+          # KSU_NOPRINTK membungkam printk/pr_* KernelSU saja; fungsi root/hide tidak berubah. Log KSU tidak perlu untuk pemakaian normal.
+          if [ "$KSU_STEALTH" = "true" ]; then
+            if grep -q '^CONFIG_KSU_NOPRINTK=y' out/.config; then
+              echo "OK      CONFIG_KSU_NOPRINTK=y (log dmesg KernelSU dibungkam)"
+            else
+              echo "::warning::KSU_STEALTH=true tetapi CONFIG_KSU_NOPRINTK tidak aktif di out/.config"
+            fi
+          fi
 
       - name: Siapkan AnyKernel3
         run: |
