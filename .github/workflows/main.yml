@@ -4,9 +4,9 @@ name: Whyred Kernel 4.19 - MultiSU + NoMount + CIP + BBR + BORE + Maple
 #
 # Root   : driver multi-manager AmbadeuZ/KernelSU (fork manipvlator/KernelSU), UAPI 7, hook tabel syscall + SUSFS.
 # Manager (pasang SATU saja pada satu waktu; APK dikenali dari sertifikatnya):
-#   BakaSU   v4.2.0-rc3 (35336)          com.resukisu.resukisu  (MANAGER UTAMA: dipakai bila manager belum terdeteksi)
+#   BakaSU   v1.0.0 (35345)              com.resukisu.resukisu  (MANAGER UTAMA: dipakai bila manager belum terdeteksi)
 #   SukiSU Nova v3.0.0-r1 (35196)        com.sukisu.nova  (fitur KPM Nova tidak didukung driver ini)
-#   KernelSU v3.3.2-7-g6f02d301 (32774)  me.weishu.kernelsu
+#   KernelSU v3.3.2-8-gaa2bf79f (32775)  me.weishu.kernelsu
 #   KowSU    v3.3.2-33-g05fa1d8f (32800) com.kowx712.supermanager
 #   FinaSU   v2.0.6 (33434)              me.yuki.fina  (fitur khusus FinaSU tidak didukung driver ini)
 #   MidoriSU 2026.12.13 (33840)          com.midori.supermanager  (UAPI 7; fitur khusus MidoriSU tidak didukung driver ini)
@@ -158,16 +158,16 @@ env:
   KSU_HOOK_MODE: syscall_table
   # Versi per manager = versionCode / versionName APK. Ubah di sini bila APK manager diperbarui.
   # BakaSU = manager UTAMA (versi yang dilaporkan bila manager belum/tidak terdeteksi). versionCode = 30000 + jumlah commit + 700.
-  VER_BAKASU_CODE: "35336"
-  VER_BAKASU_TAG: "v4.2.0-rc3"
-  VER_BAKASU_FULL: "4.2.0-rc3-165-g7fbc371a"
+  VER_BAKASU_CODE: "35345"
+  VER_BAKASU_TAG: "v1.0.0"
+  VER_BAKASU_FULL: "1.0.0-4-g3048ad8f"
   VER_SUKISU_CODE: "35196"
   VER_SUKISU_TAG: "v3.0.0-r1"
   VER_SUKISU_FULL: "manager-ci-4-g936ec8d0"
   SELINUX_HIDE_EXPAND: ${{ inputs.selinux_hide_expand == false && 'false' || 'true' }}
-  VER_KSU_CODE: "32774"
+  VER_KSU_CODE: "32775"
   VER_KSU_TAG: "v3.3.2"
-  VER_KSU_FULL: "v3.3.2-7-g6f02d301"
+  VER_KSU_FULL: "v3.3.2-8-gaa2bf79f"
   VER_KOWSU_CODE: "32800"
   VER_KOWSU_TAG: "v3.3.2"
   VER_KOWSU_FULL: "v3.3.2-33-g05fa1d8f"
@@ -179,11 +179,11 @@ env:
   VER_MIDORI_TAG: "2026.12.13"
   VER_MIDORI_FULL: "2026.12.13-33840"
   # Versi ksud di dalam APK (diekstrak dari libksud.so tiap APK). WAJIB sama dengan versionCode = angka KSU di driver.
-  KSUD_BAKASU_CODE: "35336"
+  KSUD_BAKASU_CODE: "35345"
   KSUD_SUKISU_CODE: "35196"
   KSUD_MIDORI_CODE: "33840"
   # String versi ksud di dalam APK (libksud.so) = string versi yang dilaporkan driver (VER_*_FULL).
-  KSUD_BAKASU_FULL: "4.2.0-rc3-165-g7fbc371a"
+  KSUD_BAKASU_FULL: "1.0.0-4-g3048ad8f"
   KSUD_SUKISU_FULL: "manager-ci-4-g936ec8d0"
   ENABLE_MEMCG_PSI: ${{ inputs.enable_memcg_psi == true && 'true' || 'false' }}
   BBR_ENABLE: ${{ inputs.enable_bbr == false && 'false' || 'true' }}
@@ -2152,8 +2152,16 @@ jobs:
           		ksu_add_shit_to_list(KSU_SEPOLICY_CMD_NORMAL_PERM, shell_su_args);
           	}
           ''', "selinux_hide seed")
+              # fsck_untrusted: skrip asli (selinux_hide_expand.sh) hanya memblokirnya di jalur
+              # /sys/fs/selinux/access (my_write_access), bukan sebagai tipe umum, supaya fsck/adoptable
+              # storage tidak ikut diblokir di semua jalur. Driver ini tidak punya "blok tanpa pasangan rule",
+              # jadi ditambal langsung di cabang SEL_ACCESS milik ksu_selinux_transaction_write.
+              s = sub(s,
+                  r"if \(ino == SEL_ACCESS && ksu_should_destroy_context\(kbuf, len, false\)\) \{",
+                  'if (ino == SEL_ACCESS && (strnstr(kbuf, "fsck_untrusted", len) || ksu_should_destroy_context(kbuf, len, false))) {',
+                  "selinux_hide fsck_untrusted (access-only)")
               save(p, s)
-              print("selinux_hide: tipe/aturan tambahan di-seed")
+              print("selinux_hide: tipe/aturan tambahan di-seed + fsck_untrusted (access-only) ditambal")
           PYMULTI
           {
             echo "KSU_COMMIT=${KSU_COMMIT}"
@@ -2164,353 +2172,6 @@ jobs:
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           test -f drivers/kernelsu/Kconfig
           test -f drivers/kernelsu/ksu.c
-
-      - name: Terapkan selinux_hide_expand (LineageOS) ke driver KSU
-        if: ${{ env.SELINUX_HIDE_EXPAND == 'true' }}
-        working-directory: kernel
-        run: |
-          set -eo pipefail
-          cat > /tmp/selinux_hide_expand.sh <<'SELHIDE_EOF'
-          #!/usr/bin/env bash
-          # SPDX-License-Identifier: GPL-2.0
-          #
-          # selinux_hide_expand.sh - block privileged SELinux context probes from
-          # application UIDs in KernelSU's selinux_hide feature.
-          #
-          # The patch adds guards that make the backup-policy fallback refuse to answer
-          # for privileged domains, so an app (uid >= 10000) cannot deduce the hidden
-          # SELinux state through /sys/fs/selinux, /proc/self/attr/current, or the
-          # App Zygote NETLINK_SELINUX socket security.selinux setxattr path:
-          #   - my_write_context(): reject blocked privileged contexts
-          #   - my_write_access():  reject "u:r:shell:s0" + "u:r:su:s0",
-          #                         "u:r:fsck_untrusted:s0", and blocked contexts
-          #   - ksu_handle_selinux_setprocattr(): reject blocked contexts
-          #   - ksu_handle_selinux_inode_setxattr(): reject blocked contexts before
-          #     context conversion (covers the socket setxattr probe added by
-          #     DuckDetector commit 51972c08354ef977e0f5423a97ebeafa441be58c)
-          #
-          # Blocked contexts: ksu/ksu_file, magisk/magisk_file, lsposed_file,
-          # droidspacesd, msd_app/msd_daemon, xposed_data/xposed_file, adbroot,
-          # zygisk_file, yukizygisk_file, kp.
-          #
-          # It also keeps the KSU commit SHA free of the "-dirty" suffix.
-          #
-          # Usage:
-          #   scripts/patch/selinux_hide_expand.sh [--check|--revert] <tree>
-          #
-          # <tree> is either the kernel source root (KernelSU is cloned at
-          # <tree>/KernelSU and symlinked as drivers/kernelsu) or the KernelSU repo
-          # root itself.
-          set -euo pipefail
-
-          usage() {
-              cat <<'EOF'
-          Usage: selinux_hide_expand.sh [--check|--revert] <tree>
-
-            (no option)  apply the SELinux context guards
-            --check      report whether the guards are fully in place; no changes
-            --revert     remove the guards again
-
-          <tree> is the kernel source root (contains KernelSU/) or the KernelSU repo
-          root (contains kernel/Kbuild).
-
-          Examples:
-            scripts/patch/selinux_hide_expand.sh /path/to/kernel
-            scripts/patch/selinux_hide_expand.sh --check /path/to/kernel/KernelSU
-            scripts/patch/selinux_hide_expand.sh --revert /path/to/kernel
-
-          Rebuild and flash the kernel after applying.  A backup of each edited file is
-          written next to it as *.selinux_hide.bak.
-          EOF
-          }
-
-          MODE=apply
-          KDIR=
-          while [ $# -gt 0 ]; do
-              case "$1" in
-                  --check) MODE=check ;;
-                  --revert) MODE=revert ;;
-                  -h|--help) usage; exit 0 ;;
-                  --*) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
-                  *)
-                      if [ -n "$KDIR" ]; then
-                          echo "error: only one tree may be given" >&2
-                          exit 2
-                      fi
-                      KDIR=$1
-                      ;;
-              esac
-              shift
-          done
-
-          if [ -z "$KDIR" ]; then
-              usage >&2
-              exit 2
-          fi
-          if [ ! -d "$KDIR" ]; then
-              echo "error: '$KDIR' is not a directory" >&2
-              exit 1
-          fi
-          if ! command -v patch >/dev/null 2>&1; then
-              echo "error: patch is required to apply the changes" >&2
-              exit 1
-          fi
-
-          KDIR=$(cd "$KDIR" && pwd -P)
-          KSU_ROOT=
-          for candidate in "$KDIR" "$KDIR/KernelSU"; do
-              if [ -f "$candidate/kernel/Kbuild" ] &&
-                 [ -f "$candidate/kernel/feature/selinux_hide/selinux_hide_auto.c" ]; then
-                  KSU_ROOT=$candidate
-                  break
-              fi
-          done
-          if [ -z "$KSU_ROOT" ] && [ -e "$KDIR/drivers/kernelsu" ]; then
-              # drivers/kernelsu -> KernelSU/kernel
-              candidate=$(dirname "$(realpath "$KDIR/drivers/kernelsu")")
-              if [ -f "$candidate/kernel/Kbuild" ] &&
-                 [ -f "$candidate/kernel/feature/selinux_hide/selinux_hide_auto.c" ]; then
-                  KSU_ROOT=$candidate
-              fi
-          fi
-          if [ -z "$KSU_ROOT" ]; then
-              echo "error: KernelSU tree not found under '$KDIR'" >&2
-              echo "       expected kernel/feature/selinux_hide/selinux_hide_auto.c" >&2
-              exit 1
-          fi
-
-          PATCH_FILE=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_patch.XXXXXX")
-          trap 'rm -f "$PATCH_FILE"' EXIT
-
-          cat > "$PATCH_FILE" <<'EOF'
-          diff --git a/kernel/Kbuild b/kernel/Kbuild
-          index b637cd8e..08b27cdb 100644
-          --- a/kernel/Kbuild
-          +++ b/kernel/Kbuild
-          @@ -82,7 +82,7 @@ KSU_VERSION := $(shell expr 30000 + $(KSU_LOCAL_VERSION) + 700)
-           KSU_TAG_NAME    := $(shell cd $(KSU_SRC); $(GIT_BIN) describe --abbrev=0 --tags 2>/dev/null || echo "v4.1.0")
-           KSU_COMMIT_SHA  := $(shell cd $(KSU_SRC); $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")
-           ifneq ($(shell cd $(KSU_SRC); $(GIT_BIN) diff-index --quiet HEAD; echo $$?),0)
-          -KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)-dirty
-          +KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)
-           endif
-           KSU_BRANCH_NAME := $(shell cd $(KSU_SRC); $(GIT_BIN) branch --show-current 2>/dev/null || echo "unknown")
-           
-          diff --git a/kernel/feature/selinux_hide/selinux_hide_auto.c b/kernel/feature/selinux_hide/selinux_hide_auto.c
-          index a37b1d0c..e571f2b4 100644
-          --- a/kernel/feature/selinux_hide/selinux_hide_auto.c
-          +++ b/kernel/feature/selinux_hide/selinux_hide_auto.c
-          @@ -188,6 +188,57 @@ static write_op_fn orig_context_write, orig_access_write;
-               #endif
-           // clang-format on
-           
-          +static const char *const ksu_selinux_hide_blocked_contexts[] = {
-          +    "u:r:ksu:s0",
-          +    "u:object_r:ksu_file:s0",
-          +    "u:r:magisk:s0",
-          +    "u:object_r:magisk_file:s0",
-          +    "u:object_r:lsposed_file:s0",
-          +    "u:r:droidspacesd:s0",
-          +    "u:r:msd_app:s0",
-          +    "u:r:msd_daemon:s0",
-          +    "u:object_r:xposed_data:s0",
-          +    "u:r:adbroot:s0",
-          +    "u:object_r:xposed_file:s0",
-          +    "u:object_r:zygisk_file:s0",
-          +    "u:object_r:yukizygisk_file:s0",
-          +    "u:r:kp:s0",
-          +};
-          +
-          +static bool ksu_selinux_hide_blocked_context(const void *value, size_t size)
-          +{
-          +    const char *context = (const char *)value;
-          +    size_t context_len, i;
-          +
-          +    if (!context || !size)
-          +        return false;
-          +
-          +    context_len = strnlen(context, size);
-          +    for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
-          +        const char *blocked = ksu_selinux_hide_blocked_contexts[i];
-          +        size_t blocked_len = strlen(blocked);
-          +
-          +        if (context_len >= blocked_len && !memcmp(context, blocked, blocked_len) &&
-          +            (context_len == blocked_len || context[blocked_len] == ':'))
-          +            return true;
-          +    }
-          +    return false;
-          +}
-          +
-          +static bool ksu_selinux_hide_blocked_context_text(const char *text, size_t size)
-          +{
-          +    size_t i;
-          +
-          +    if (!text || !size)
-          +        return false;
-          +
-          +    for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
-          +        if (strnstr(text, ksu_selinux_hide_blocked_contexts[i], size))
-          +            return true;
-          +    }
-          +    return false;
-          +}
-          +
-           static ssize_t my_write_context(struct file *file, char *buf, size_t size)
-           {
-               // apply to all app uids
-          @@ -208,6 +259,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
-               if (length) {
-                   goto out;
-               }
-          +    if (ksu_selinux_hide_blocked_context_text(buf, size)) {
-          +        length = -EINVAL;
-          +        goto out;
-          +    }
-           
-               length = security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &len);
-               if (length)
-          @@ -217,6 +272,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
-                                                    NULL);
-               if (length)
-                   goto out;
-          +    if (ksu_selinux_hide_blocked_context_text(buf, size)) {
-          +        length = -EINVAL;
-          +        goto out;
-          +    }
-           
-               length = ksu_security_sid_to_context(backup_policydb, backup_sidtab, sid, &canon, &len);
-               if (length)
-          @@ -250,6 +309,12 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
-               struct av_decision avd;
-               ssize_t length;
-           
-          +    if ((strnstr(buf, "u:r:shell:s0", size) && strnstr(buf, "u:r:su:s0", size)) ||
-          +        strnstr(buf, "u:r:fsck_untrusted:s0", size) || ksu_selinux_hide_blocked_context_text(buf, size)) {
-          +        length = -EINVAL;
-          +        goto out;
-          +    }
-          +
-               length = ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
-               if (length)
-                   goto out;
-          @@ -381,6 +446,11 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
-                   if (error) {
-                       return error;
-                   }
-          +        // Reject hidden privileged contexts only after the same backup-policy
-          +        // parse an invalid context takes, so rejection timing stays symmetric.
-          +        if (ksu_selinux_hide_blocked_context(str, size)) {
-          +            return -EINVAL;
-          +        }
-               }
-           
-               new = prepare_creds();
-          @@ -484,6 +554,14 @@ int __nocfi ksu_handle_selinux_inode_setxattr(struct dentry *dentry, const char
-           #endif
-                   goto call_orig;
-           
-          +    // App Zygote NETLINK_SELINUX socket context probes reach this hook via
-          +    // setxattr("/proc/self/fd/<fd>", "security.selinux", ...). Hide privileged
-          +    // contexts as nonexistent before validating against the backup policy,
-          +    // otherwise contexts present in the original ROM policy (e.g. adbroot)
-          +    // still yield EACCES and disclose their existence.
-          +    if (ksu_selinux_hide_blocked_context(value, size))
-          +        return -EINVAL;
-          +
-               sbsec = ksu_selinux_superblock(inode->i_sb);
-           #ifdef SBLABEL_MNT
-               if (!(sbsec->flags & SBLABEL_MNT))
-          EOF
-
-          dry_run() {
-              local direction=$1
-              if [ "$direction" = reverse ]; then
-                  patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward --dry-run < "$PATCH_FILE" >/dev/null 2>&1
-              else
-                  patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward --dry-run < "$PATCH_FILE" >/dev/null 2>&1
-              fi
-          }
-
-          backup_opts=(-b -z .selinux_hide.bak)
-          if [ "$MODE" = check ]; then
-              if dry_run reverse; then
-                  echo "check: guards are fully applied in $KSU_ROOT"
-                  exit 0
-              fi
-              if dry_run forward; then
-                  echo "check: guards are not applied in $KSU_ROOT"
-                  exit 1
-              fi
-              echo "check: tree does not match the expected patched or unpatched state" >&2
-              exit 1
-          fi
-
-          if [ "$MODE" = apply ]; then
-              if dry_run reverse; then
-                  echo "already applied; nothing to do"
-                  exit 0
-              fi
-              if ! dry_run forward; then
-                  echo "error: patch does not apply cleanly; the tree may already be partially patched" >&2
-                  exit 1
-              fi
-              patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
-              echo "applied; rebuild the kernel and flash it"
-              exit 0
-          fi
-
-          if dry_run reverse; then
-              patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
-              echo "reverted; rebuild the kernel and flash it"
-              exit 0
-          fi
-          if dry_run forward; then
-              echo "not applied; nothing to do"
-              exit 0
-          fi
-          echo "error: patch cannot be reverted cleanly; the tree may have local changes" >&2
-          exit 1
-          SELHIDE_EOF
-          chmod +x /tmp/selinux_hide_expand.sh
-          # Skrip resmi butuh kernel/Kbuild + kernel/feature/selinux_hide/selinux_hide_auto.c (driver tipe upstream).
-          if [ -f KernelSU/kernel/Kbuild ] && [ -f KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c ]; then
-            echo "== Driver bertipe selinux_hide_auto.c: jalankan selinux_hide_expand.sh apa adanya =="
-            if /tmp/selinux_hide_expand.sh "$PWD/KernelSU" && /tmp/selinux_hide_expand.sh --check "$PWD/KernelSU"; then
-              echo "SELINUX_HIDE_GUARDS=skrip-resmi" >> "$GITHUB_ENV"; exit 0
-            fi
-            echo "::warning::selinux_hide_expand.sh tidak bisa diterapkan bersih pada driver ini (kode driver beda dari yang diharapkan skrip); lanjut dengan seed daftar tipe"
-          fi
-          # Driver AmbadeuZ memakai daftar dinamis (selinux_hide.c). Daftar tipe sudah di-seed di langkah setup driver.
-          # Di sini hunk C dari skrip (guard my_write_context/my_write_access/setprocattr/setxattr) dicoba pada file driver
-          # yang memuat fungsi yang sama; bila konteks tidak cocok, guard dilewati dengan peringatan (build tidak gagal).
-          python3 - <<'PYSEL'
-          import re, subprocess, glob, os, sys
-          t = open("/tmp/selinux_hide_expand.sh", encoding="utf-8").read()
-          m = re.search(r"cat > \"\$PATCH_FILE\" <<'EOF'\n(.*?)\nEOF\n", t, re.S)
-          parts = m.group(1).split("diff --git ")
-          cpart = [p for p in parts if "selinux_hide_auto.c" in p.split("\n", 1)[0]]
-          if len(cpart) != 1:
-              print("::warning::hunk C selinux_hide tidak ditemukan di skrip"); open("/tmp/selhide.status", "w").write("seed-saja"); sys.exit(0)
-          target = None
-          for f in glob.glob("KernelSU/kernel/**/*.c", recursive=True):
-              b = open(f, encoding="utf-8", errors="replace").read()
-              if "ksu_handle_selinux_inode_setxattr" in b and "my_write_context" in b:
-                  target = f[len("KernelSU/"):]; break
-          if not target:
-              print("::warning::file driver dengan my_write_context + ksu_handle_selinux_inode_setxattr tidak ditemukan; hanya seed daftar tipe yang dipakai")
-              open("/tmp/selhide.status", "w").write("seed-saja"); sys.exit(0)
-          body = cpart[0].replace("kernel/feature/selinux_hide/selinux_hide_auto.c", target)
-          open("/tmp/selhide_c.patch", "w", encoding="utf-8").write("diff --git " + body.rstrip("\n") + "\n")
-          args = ["patch", "-p1", "-d", "KernelSU", "--batch", "--fuzz=0", "--forward"]
-          dry = subprocess.run(args + ["--dry-run", "-i", "/tmp/selhide_c.patch"], capture_output=True, text=True)
-          if dry.returncode != 0:
-              print(dry.stdout[-1500:]); print("::warning::hunk selinux_hide tidak cocok dengan " + target + " (kode driver berbeda dari LineageOS); hanya seed daftar tipe yang dipakai")
-              open("/tmp/selhide.status", "w").write("seed-saja"); sys.exit(0)
-          subprocess.run(args + ["-i", "/tmp/selhide_c.patch"], check=True)
-          print("::notice::guard selinux_hide_expand diterapkan ke " + target)
-          open("/tmp/selhide.status", "w").write("seed+guard")
-          PYSEL
-          echo "SELINUX_HIDE_GUARDS=$(cat /tmp/selhide.status 2>/dev/null || echo seed-saja)" >> "$GITHUB_ENV"
 
       - name: Cek versi manager vs upstream (informasi, tidak menggagalkan build)
         run: |
@@ -3951,7 +3612,7 @@ jobs:
             echo "### Ringkasan konfigurasi"
             echo "- Upstream CIP: merge \`${CIP_MERGED:-tidak}\` (\`${CIP_BRANCH}\`${CIP_COMMIT:+ @ \`${CIP_COMMIT:0:8}\`})"
             echo "- driver KSU: \`${KSU_LABEL:-$KSU_REF}\` (commit \`${KSU_COMMIT:0:8}\`), hook: \`${KSU_HOOK_MODE}\`, versi: BakaSU (utama) \`${VER_BAKASU_CODE}\`, SukiSU Nova \`${VER_SUKISU_CODE}\`, KernelSU \`${VER_KSU_CODE}\`, KowSU \`${VER_KOWSU_CODE}\`, FinaSU \`${VER_FINASU_CODE}\`, MidoriSU \`${VER_MIDORI_CODE}\`"
-            echo "- CAF: merge \`${CAF_MERGED:-tidak}\` (\`${CAF_TAG}\`${CAF_COMMIT:+ @ \`${CAF_COMMIT:0:8}\`}), selinux hide diperluas: \`${SELINUX_HIDE_EXPAND}\` (\`${SELINUX_HIDE_GUARDS:-seed}\`)"
+            echo "- CAF: merge \`${CAF_MERGED:-tidak}\` (\`${CAF_TAG}\`${CAF_COMMIT:+ @ \`${CAF_COMMIT:0:8}\`}), selinux hide diperluas: \`${SELINUX_HIDE_EXPAND}\` (seed tipe + fsck_untrusted access-only)"
             echo "- NoMount: \`${NOMOUNT_ENABLE}\` (\`${NOMOUNT_TAG}\`)"
             echo "- SUSFS: \`${SUSFS_ENABLE}\` (\`${SUSFS_VER:-tidak}\`, sisi-KernelSU: \`${SUSFS_GLUE:-tidak}\`), fgetpriority: \`${FGP_ENABLE}\` (\`${FGP_COMMIT:0:8}\`)"
             echo "- TCP default: \`$(sed -n 's/^CONFIG_DEFAULT_TCP_CONG=\"\(.*\)\"/\1/p' out/.config)\`, BBR: \`$(grep -q '^CONFIG_TCP_CONG_BBR=y' out/.config && echo aktif || echo mati)\`, fq: \`$(grep -q '^CONFIG_NET_SCH_FQ=y' out/.config && echo aktif || echo mati)\`, BORE: \`$([ -f kernel/sched/bore.c ] && echo ada || echo tidak-ada)\`"
@@ -4079,6 +3740,8 @@ jobs:
           if [ "$SELINUX_HIDE_EXPAND" = "true" ]; then
             grep -q 'yukizygisk_file' KernelSU/kernel/feature/selinux_hide.c || { echo "::error::seed selinux_hide tidak terpasang"; exit 1; }
             echo "OK      selinux_hide: tipe tambahan di-seed"
+            grep -qF 'strnstr(kbuf, "fsck_untrusted", len)' KernelSU/kernel/feature/selinux_hide.c || { echo "::error::patch fsck_untrusted (access-only) tidak terpasang"; exit 1; }
+            echo "OK      selinux_hide: fsck_untrusted ditambal di jalur /sys/fs/selinux/access"
           fi
           # Manager menolak kernel bila UAPI berbeda (isManager butuh kernelUAPI == managerUAPI). Kelima manager saat ini UAPI 7.
           if grep -qE 'KERNEL_SU_UAPI_VERSION = 7;' KernelSU/uapi/supercall.h; then
