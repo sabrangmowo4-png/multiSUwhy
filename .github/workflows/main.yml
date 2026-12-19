@@ -4,9 +4,13 @@ name: Whyred Kernel 4.19 - MultiSU + NoMount + CIP + BBR + BORE + Maple
 #
 # Root   : driver multi-manager AmbadeuZ/KernelSU (fork manipvlator/KernelSU), UAPI 7, hook tabel syscall + SUSFS.
 # Manager (pasang SATU saja pada satu waktu; APK dikenali dari sertifikatnya):
+#   BakaSU   v4.2.0-rc3 (35336)          com.resukisu.resukisu  (MANAGER UTAMA: dipakai bila manager belum terdeteksi)
+#   SukiSU Nova v3.0.0-r1 (35196)        com.sukisu.nova  (fitur KPM Nova tidak didukung driver ini)
 #   KernelSU v3.3.2-7-g6f02d301 (32774)  me.weishu.kernelsu
 #   KowSU    v3.3.2-33-g05fa1d8f (32800) com.kowx712.supermanager
 #   FinaSU   v2.0.6 (33434)              me.yuki.fina  (fitur khusus FinaSU tidak didukung driver ini)
+#   MidoriSU 2026.12.13 (33840)          com.midori.supermanager  (UAPI 7; fitur khusus MidoriSU tidak didukung driver ini)
+# Angka KSU (driver) = versionCode APK = versi ksud di dalam APK (libksud.so), diperiksa untuk SEMUA manager (env KSUD_*).
 # Versi driver yang dilaporkan otomatis mengikuti manager yang terdeteksi.
 # versionCode manager = versi ksud di APK-nya (sama-sama 30000 + jumlah commit repo masing-masing); dikunci di env VER_* dan
 # dibandingkan dengan upstream oleh langkah "Cek versi manager vs upstream". Perbarui VER_* bila APK manager diperbarui.
@@ -32,6 +36,18 @@ on:
         description: "Kunci commit CIP (hash). Kosong = ujung terbaru linux-4.19.y-cip setiap kali build dijalankan (default, selalu commit terbaru). Isi hash untuk build yang bisa diulang persis sama."
         default: ""
         type: string
+      merge_caf:
+        description: "Merge tag CAF/CodeLinaro (msm-4.19) ke tree sesudah merge CIP. Konflik diselesaikan dengan versi tree. Build BERHENTI bila tag tidak bisa diambil; matikan input ini bila perlu."
+        type: boolean
+        default: true
+      caf_tag:
+        description: "Tag CAF yang di-merge (nama dicoba apa adanya, lalu dengan akhiran .0 dan tanpa akhiran)."
+        default: "LA.UM.12.2.1.c26-01900-sdm660.0"
+        type: string
+      selinux_hide_expand:
+        description: "Perluas daftar tipe SELinux yang disembunyikan (magisk, lsposed, zygisk, droidspaces, xposed, adbroot, kp, dll) + aturan shell->su."
+        type: boolean
+        default: true
       st_version:
         description: "Nomor versi source kernel (file localversion-st). KOSONG (default) = ikut nilai dari source asli (user-why-red) apa adanya, jadi selalu mengikuti commit terbaru mereka. Isi angka (mis. 21 = -st21) hanya untuk menimpa."
         default: ""
@@ -59,7 +75,7 @@ on:
         default: "かいぜん"
         required: true
       enable_nomount:
-        description: "Pasang NoMount v2.3.1 (built-in). Matikan untuk build pembanding tanpa NoMount."
+        description: "Pasang NoMount v2.4.0 (built-in). Matikan untuk build pembanding tanpa NoMount."
         type: boolean
         default: true
       enable_susfs:
@@ -141,6 +157,14 @@ env:
   KSU_REF: ${{ inputs.ksu_ref || 'aa9aaef5' }}
   KSU_HOOK_MODE: syscall_table
   # Versi per manager = versionCode / versionName APK. Ubah di sini bila APK manager diperbarui.
+  # BakaSU = manager UTAMA (versi yang dilaporkan bila manager belum/tidak terdeteksi). versionCode = 30000 + jumlah commit + 700.
+  VER_BAKASU_CODE: "35336"
+  VER_BAKASU_TAG: "v4.2.0-rc3"
+  VER_BAKASU_FULL: "4.2.0-rc3-165-g7fbc371a"
+  VER_SUKISU_CODE: "35196"
+  VER_SUKISU_TAG: "v3.0.0-r1"
+  VER_SUKISU_FULL: "manager-ci-4-g936ec8d0"
+  SELINUX_HIDE_EXPAND: ${{ inputs.selinux_hide_expand == false && 'false' || 'true' }}
   VER_KSU_CODE: "32774"
   VER_KSU_TAG: "v3.3.2"
   VER_KSU_FULL: "v3.3.2-7-g6f02d301"
@@ -150,6 +174,17 @@ env:
   VER_FINASU_CODE: "33434"
   VER_FINASU_TAG: "v2.0.6"
   VER_FINASU_FULL: "v2.0.6"
+  # MidoriSU: versionName 2026.12.13, versionCode 33840 (APK 2026_12_13_33840). FULL tanpa spasi (dipakai di -D compiler).
+  VER_MIDORI_CODE: "33840"
+  VER_MIDORI_TAG: "2026.12.13"
+  VER_MIDORI_FULL: "2026.12.13-33840"
+  # Versi ksud di dalam APK (diekstrak dari libksud.so tiap APK). WAJIB sama dengan versionCode = angka KSU di driver.
+  KSUD_BAKASU_CODE: "35336"
+  KSUD_SUKISU_CODE: "35196"
+  KSUD_MIDORI_CODE: "33840"
+  # String versi ksud di dalam APK (libksud.so) = string versi yang dilaporkan driver (VER_*_FULL).
+  KSUD_BAKASU_FULL: "4.2.0-rc3-165-g7fbc371a"
+  KSUD_SUKISU_FULL: "manager-ci-4-g936ec8d0"
   ENABLE_MEMCG_PSI: ${{ inputs.enable_memcg_psi == true && 'true' || 'false' }}
   BBR_ENABLE: ${{ inputs.enable_bbr == false && 'false' || 'true' }}
   BORE_ENABLE: ${{ inputs.enable_bore == false && 'false' || 'true' }}
@@ -162,6 +197,12 @@ env:
   # Mirror resmi CIP (GitLab), dicoba bila git.kernel.org tidak terjangkau dari runner (pisahkan dengan spasi bila lebih dari satu).
   CIP_REPO_MIRRORS: "https://gitlab.com/cip-project/cip-kernel/linux-cip.git"
   CIP_BRANCH: linux-4.19.y-cip
+  # --- CAF / CodeLinaro msm-4.19 (merge tag) ---
+  CAF_MERGE: ${{ inputs.merge_caf == false && 'false' || 'true' }}
+  CAF_TAG: ${{ inputs.caf_tag || 'LA.UM.12.2.1.c26-01900-sdm660.0' }}
+  # Commit tag c26-01900 (dari komentar zip arsip tag). Dipakai sebagai cadangan bila tag tidak bisa di-fetch dari mirror.
+  CAF_COMMIT_HINT: "4e8073f7219f40dafea4bdfe6e88b2dcf82e092c"
+  CAF_REPOS: "https://git.codelinaro.org/clo/la/kernel/msm-4.19.git https://git.codelinaro.org/clo/la/kernel/msm-4.19 https://source.codeaurora.org/quic/la/kernel/msm-4.19"
   # Kosong = ujung branch terbaru. Isi (input cip_commit) = kunci ke hash tertentu.
   CIP_PIN: ${{ inputs.cip_commit }}
   # Area yang dikustomisasi vendor/Starlight: SETELAH merge dikembalikan ke versi tree. Perubahan CIP di sini ditulis untuk kode
@@ -189,8 +230,8 @@ env:
   # Kosong = commit dicari otomatis. Isi hash (dipisah spasi) untuk menentukan sendiri.
   REFLEX_SSG_COMMITS: "745819666e08ce39573393543e771ac81bc31bce 6f095febed1f3f3038c317fb3256137798a78ab2"
 
-  # --- NoMount (built-in, di-pin ke tag rilis v2.3.1) ---
-  NOMOUNT_TAG: v2.3.1
+  # --- NoMount (built-in, di-pin ke tag rilis v2.4.0) ---
+  NOMOUNT_TAG: v2.4.0
   NOMOUNT_ENABLE: ${{ inputs.enable_nomount == false && 'false' || 'true' }}
 
   # --- SUSFS (Jack v2.4.0: patch kernel-side + skrip hook inline) + 10 opsi; sisi-KernelSU = bawaan driver multi-manager ---
@@ -356,6 +397,101 @@ jobs:
           grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
           git diff --shortstat "$PRE" HEAD || true
           echo "::notice::Upstream CIP ${CIP_BRANCH} @ $(git rev-parse --short=8 "$CIP_REF") di-merge ke tree"
+
+      - name: Merge tag CAF (CodeLinaro msm-4.19)
+        if: ${{ env.CAF_MERGE == 'true' }}
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          git config user.name "ci"; git config user.email "ci@local"
+          retry() { local n; for n in 1 2 3 4 5; do "$@" && return 0; echo "::warning::percobaan $n/5 gagal: $*"; sleep $((n*15)); done; return 1; }
+          if [ -f .git/shallow ]; then retry git fetch -q --unshallow origin; fi
+          echo "== Sebelum merge CAF =="
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
+          CAF_OK=""; CAF_NAME=""
+          for round in 1 2 3; do
+            for U in $CAF_REPOS; do
+              for T in "$CAF_TAG" "${CAF_TAG}.0" "${CAF_TAG%.0}"; do
+                echo "== CAF: coba $U tag $T (putaran $round/3) =="
+                timeout 60 git ls-remote --exit-code --tags "$U" "refs/tags/${T}" >/dev/null 2>&1 || continue
+                git remote remove caf 2>/dev/null || true
+                git remote add caf "$U"
+                if timeout 1800 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=90 fetch -q --no-tags caf "+refs/tags/${T}:refs/tags/caf-${T}"; then
+                  CAF_OK="$U"; CAF_NAME="$T"; break 3
+                fi
+                echo "::warning::fetch tag $T dari $U gagal"
+              done
+            done
+            [ "$round" -lt 3 ] && sleep $((round*20))
+          done
+          if [ -z "$CAF_OK" ] && [ -n "${CAF_COMMIT_HINT:-}" ] && [[ "$CAF_TAG" == *c26-01900* ]]; then
+            for U in $CAF_REPOS; do
+              echo "== CAF: tag tidak ditemukan, coba commit ${CAF_COMMIT_HINT:0:8} dari $U =="
+              git remote remove caf 2>/dev/null || true
+              git remote add caf "$U"
+              if timeout 1800 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=90 fetch -q --no-tags caf "$CAF_COMMIT_HINT"; then
+                git tag -f "caf-${CAF_TAG}" FETCH_HEAD >/dev/null
+                CAF_OK="$U"; CAF_NAME="$CAF_TAG"; break
+              fi
+            done
+          fi
+          [ -n "$CAF_OK" ] \
+            || { echo "::error::Tag CAF '${CAF_TAG}' tidak bisa diambil dari: ${CAF_REPOS}. Periksa nama tag / jaringan runner, atau matikan input merge_caf."; exit 1; }
+          echo "::notice::CAF diambil dari $CAF_OK, tag $CAF_NAME"
+          CAF_REF="$(git rev-parse "refs/tags/caf-${CAF_NAME}^{commit}")"
+          git log -1 --format='CAF:  %h %s (%cd)' "$CAF_REF"
+          BASE="$(git merge-base HEAD "$CAF_REF" || true)"
+          [ -n "$BASE" ] || { echo "::error::Tree tidak berbagi riwayat git dengan tag CAF ${CAF_NAME}; merge tidak mungkin. Matikan input merge_caf."; exit 1; }
+          echo "merge-base: $(git log -1 --format='%h %s (%cd)' "$BASE")"
+          read -r AHEAD BEHIND < <(git rev-list --left-right --count HEAD..."$CAF_REF")
+          echo "Tree punya ${AHEAD} commit di luar tag; tag punya ${BEHIND} commit yang belum ada di tree"
+          echo "CAF_COMMIT=${CAF_REF}" >> "$GITHUB_ENV"
+          if [ "$BEHIND" -eq 0 ]; then
+            echo "::notice::Tree sudah memuat seluruh tag ${CAF_NAME}"
+            echo "CAF_MERGED=sudah-sama" >> "$GITHUB_ENV"; exit 0
+          fi
+          PRE="$(git rev-parse HEAD)"
+          set +e
+          git merge --no-edit --no-ff -X ours -m "Merge tag ${CAF_NAME} (CAF)" "$CAF_REF" >/tmp/caf-merge.log 2>&1
+          RC=$?
+          set -e
+          tail -5 /tmp/caf-merge.log || true
+          if [ "$RC" -ne 0 ]; then
+            git diff --name-only --diff-filter=U > /tmp/caf-conflicts.txt || true
+            echo "== Konflik diselesaikan ke versi tree ($(wc -l < /tmp/caf-conflicts.txt)) =="
+            head -60 /tmp/caf-conflicts.txt
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              if git ls-files -u -- "$f" | awk '{print $3}' | grep -qx 2; then
+                git checkout --ours -- "$f" && git add -- "$f"
+              else
+                git rm -q -f -- "$f"
+              fi
+            done < /tmp/caf-conflicts.txt
+            if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              git merge --abort || true
+              echo "::error::Konflik merge CAF tidak terselesaikan otomatis."; exit 1
+            fi
+            git commit -q --no-edit
+          fi
+          for P in $CIP_KEEP_TREE; do
+            git cat-file -e "$PRE:$P" 2>/dev/null || continue
+            ADDED="$(git diff --no-renames --name-only --diff-filter=A "$PRE" HEAD -- "$P" || true)"
+            if [ -n "$ADDED" ]; then echo "$ADDED" | xargs -r git rm -q -f --; fi
+            git checkout "$PRE" -- "$P"
+          done
+          if ! git diff --cached --quiet; then
+            echo "== File dikembalikan ke versi tree: $(git diff --cached --name-only | wc -l) =="
+            git diff --cached --name-only | head -40
+            git commit -q -m "Keep tree version for vendor-customized paths (CAF merge)"
+          fi
+          MARK="$(git diff "$PRE" HEAD -- '*.c' '*.h' '*.S' '*Makefile*' '*Kconfig*' '*.dtsi' '*.dts' | grep -E '^\+(<<<<<<<|>>>>>>>) ' | head -20 || true)"
+          if [ -n "$MARK" ]; then echo "$MARK"; echo "::error::Penanda konflik baru tertinggal setelah merge CAF"; exit 1; fi
+          echo "CAF_MERGED=ya" >> "$GITHUB_ENV"
+          echo "== Sesudah merge CAF =="
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
+          git diff --shortstat "$PRE" HEAD || true
+          echo "::notice::Tag CAF ${CAF_NAME} @ $(git rev-parse --short=8 "$CAF_REF") di-merge ke tree"
 
       - name: Cek commit source terbaru (f2fs, BFQ, kyber, BBR, mm/vmscan, Simple LMK) ada di tree (informasi)
         working-directory: kernel
@@ -690,6 +826,72 @@ jobs:
           git add -A kernel/cgroup/cgroup.c
           [ ! -f net/netfilter/xt_qtaguid.c ] || git add net/netfilter/xt_qtaguid.c
           git diff --cached --quiet || git commit -q -m "cgroup noprefix + xt_qtaguid panic fixes"
+
+      - name: Pastikan zram bisa memakai lz4kd + lz4kdr (daftar algoritma, Makefile, registrasi crypto)
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          # Gejala "lz4kd/lz4kdr tidak bisa dipakai" di 4.19 biasanya salah satu dari:
+          #  (a) algoritma tidak ada di daftar backends[] zcomp.c -> tidak tampil di comp_algorithm,
+          #  (b) crypto/*.c tidak masuk Makefile -> alg tidak terdaftar -> "Invalid argument",
+          #  (c) alg hanya didaftarkan lewat API scomp/acomp, padahal zram 4.19 memakai API crypto_comp lama.
+          # Semua diperiksa di sini (sebelum build panjang); (a) diperbaiki otomatis.
+          HAVE=0
+          for S in CRYPTO_LZ4KD CRYPTO_LZ4KDR; do
+            git grep -qE "^config[[:space:]]+${S}[[:space:]]*\$" -- '*Kconfig*' && HAVE=$((HAVE+1))
+          done
+          if [ "$HAVE" -lt 2 ]; then
+            if [ "$MAYA_MERGE" = "true" ]; then
+              echo "::error::CRYPTO_LZ4KD/CRYPTO_LZ4KDR tidak ada di Kconfig padahal merge_maya aktif (commit 7058745c tidak ikut?)"; git ls-files | grep -i lz4k || true; exit 1
+            fi
+            echo "::notice::lz4kd/lz4kdr tidak ada di tree dan merge_maya mati; langkah zram dilewati"; exit 0
+          fi
+          echo "== File lz4kd/lz4kdr di tree =="; git ls-files | grep -iE 'lz4k' || true
+          for S in CRYPTO_LZ4KD CRYPTO_LZ4KDR; do
+            git grep -nE "obj-\\\$\(CONFIG_${S}\)" -- '*Makefile*' >/dev/null \
+              || { echo "::error::obj-\$(CONFIG_${S}) tidak ada di Makefile mana pun: alg tidak akan ter-link"; exit 1; }
+          done
+          python3 - <<'PYZ'
+          import re, sys
+          p = "drivers/block/zram/zcomp.c"
+          s = open(p, encoding="utf-8").read()
+          m = re.search(r"static const char \* const backends\[\] = \{.*?\n\};", s, re.S)
+          if not m: print("::error::backends[] tidak ditemukan di zcomp.c"); sys.exit(1)
+          blk = m.group(0); new = blk
+          for alg, sym in (("lz4kd", "CRYPTO_LZ4KD"), ("lz4kdr", "CRYPTO_LZ4KDR")):
+              if re.search(r'"%s"' % alg, new):
+                  print("zcomp.c: %s sudah ada di backends[]" % alg); continue
+              add = "#if IS_ENABLED(CONFIG_%s)\n\t\"%s\",\n#endif\n" % (sym, alg)
+              new = re.sub(r"(\tNULL\n\};)$", lambda k: add + k.group(1), new, count=1)
+              print("zcomp.c: %s ditambahkan ke backends[]" % alg)
+          if new != blk:
+              s = s.replace(blk, new, 1)
+              open(p, "w", encoding="utf-8").write(s)
+          PYZ
+          # Registrasi crypto: nama alg harus persis "lz4kd"/"lz4kdr" dan memakai API compress lama (dipakai zram 4.19).
+          SRCS="$(git grep -lE 'cra_name[[:space:]]*=[[:space:]]*"lz4kdr?"' -- '*.c' || true)"
+          if [ -z "$SRCS" ]; then
+            echo "::warning::tidak ada cra_name \"lz4kd\"/\"lz4kdr\" di source mana pun; daftar cra_name terkait:"
+            git grep -nE 'cra_name|cra_driver_name' -- '*lz4k*' || true
+          else
+            echo "== Registrasi crypto =="; echo "$SRCS"
+            for f in $SRCS; do
+              echo "-- $f"; grep -nE 'crypto_register_(alg|algs|scomp|scomps|acomp)|cra_flags|CRYPTO_ALG_TYPE_' "$f" || true
+              if grep -qE 'crypto_register_(scomp|acomp)' "$f" && ! grep -qE 'crypto_register_algs?\(' "$f"; then
+                echo "::warning::$f hanya mendaftarkan scomp/acomp; zram 4.19 memakai crypto_alloc_comp (API compress lama). Bila lz4kd tetap tidak bisa dipilih di HP, kirim isi file ini."
+              fi
+            done
+          fi
+          # Opsi ZRAM bawaan: tampilkan untuk diagnosis (default compressor TIDAK diubah; pilih lewat /sys/block/zram0/comp_algorithm).
+          echo "== Kconfig zram =="; grep -nE 'config ZRAM|DEF_COMP' drivers/block/zram/Kconfig || true
+          echo "== Defconfig target =="; grep -nE '^(# )?CONFIG_(ZRAM|ZSMALLOC|CRYPTO_LZ4|CRYPTO_LZ4HC|CRYPTO_LZ4KD|CRYPTO_LZ4KDR|CRYPTO_LZO|SWAP)[A-Z_]*[= ]' "arch/arm64/configs/${{ inputs.defconfig }}" || true
+          TARGET_DC="arch/arm64/configs/${{ inputs.defconfig }}"
+          for SYM in ZRAM ZSMALLOC SWAP CRYPTO_LZ4KD CRYPTO_LZ4KDR; do
+            grep -qx "CONFIG_${SYM}=y" "$TARGET_DC" || { sed -i -E "/^(# )?CONFIG_${SYM}([= ]|\$)/d" "$TARGET_DC"; echo "CONFIG_${SYM}=y" >> "$TARGET_DC"; echo "  defconfig: CONFIG_${SYM}=y"; }
+          done
+          git add -A drivers/block/zram "$TARGET_DC"
+          git diff --cached --quiet || git -c user.name=ci -c user.email=ci@local commit -q -m "zram: ensure lz4kd/lz4kdr are listed and enabled"
+          echo "ZRAM_LZ4KD_CHECK=ok" >> "$GITHUB_ENV"
 
       - name: Pastikan tree bersih dari root/SUSFS bawaan
         working-directory: kernel
@@ -1812,7 +2014,7 @@ jobs:
           key: ccache-whyred-${{ github.run_id }}
           restore-keys: ccache-whyred-
 
-      - name: Setup driver multi-manager (KernelSU, KowSU, FinaSU)
+      - name: Setup driver multi-manager (BakaSU, SukiSU Nova, MidoriSU, KernelSU, KowSU, FinaSU)
         working-directory: kernel
         run: |
           set -eo pipefail
@@ -1835,10 +2037,10 @@ jobs:
               return s
 
           p = "KernelSU/kernel/manager/apk_sign.h"; s = load(p)
-          s = sub(s, r"\tKSU_MANAGER_XXSU,\n", "\tKSU_MANAGER_XXSU,\n\tKSU_MANAGER_KOWSU,\n", "enum manager")
+          s = sub(s, r"\tKSU_MANAGER_XXSU,\n", "\tKSU_MANAGER_XXSU,\n\tKSU_MANAGER_KOWSU,\n\tKSU_MANAGER_MIDORISU,\n", "enum manager")
           save(p, s)
 
-          # Hanya tiga manager yang dikenali (sertifikat cocok dengan APK); kunci dummy.keystore, driver KSU, dll. dibuang.
+          # Hanya lima manager yang dikenali (sertifikat cocok dengan APK); kunci dummy.keystore, driver KSU, dll. dibuang.
           p = "KernelSU/kernel/manager/apk_sign.c"; s = load(p)
           s = sub(s, r"^enum ksu_manager_type ksu_detect_manager_apk\(char \*path\)\n\{.*?^\}\n",
           '''enum ksu_manager_type ksu_detect_manager_apk(char *path)
@@ -1846,6 +2048,14 @@ jobs:
           	// KernelSU resmi (tiann)
           	if (check_v2_signature(path, EXPECTED_SIZE, EXPECTED_HASH))
           		return KSU_MANAGER_XXSU;
+
+          	// BakaSU (com.resukisu.resukisu) - manager utama
+          	if (check_v2_signature(path, 0x377, "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64"))
+          		return KSU_MANAGER_BKSU;
+
+          	// SukiSU Nova (com.sukisu.nova)
+          	if (check_v2_signature(path, 0x35c, "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef"))
+          		return KSU_MANAGER_SUKISU;
 
           	// KOWX712/KernelSU (KowSU)
           	if (check_v2_signature(path, 0x375, "484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588"))
@@ -1855,6 +2065,10 @@ jobs:
           	if (check_v2_signature(path, 0x2cc, "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"))
           		return KSU_MANAGER_FINASU;
 
+          	// MidoriSU (com.midori.supermanager)
+          	if (check_v2_signature(path, 0x368, "b9ee6759de4794f954883458b722b97ae6527cb7709a051db9a2348c0eea1e42"))
+          		return KSU_MANAGER_MIDORISU;
+
           	return KSU_MANAGER_UNKNOWN;
           }
           ''', "ksu_detect_manager_apk")
@@ -1863,12 +2077,18 @@ jobs:
                           (r"const char \*ksu_get_manager_version_full", "KSU_KOWSU_VERSION_FULL")):
               m = re.search(r"^" + fn + r"\(void\)\n\{.*?\tswitch \(READ_ONCE\(detected_manager\)\) \{\n", s, re.M | re.S)
               if not m: die("switch versi tidak ditemukan: " + mac)
-              s = s[:m.end()] + "\tcase KSU_MANAGER_KOWSU:\n\t\treturn " + mac + ";\n" + s[m.end():]
+              s = s[:m.end()] + "\tcase KSU_MANAGER_KOWSU:\n\t\treturn " + mac + ";\n" + "\tcase KSU_MANAGER_MIDORISU:\n\t\treturn " + mac.replace("KOWSU", "MIDORI") + ";\n" + s[m.end():]
+          # BakaSU = manager utama: kasus default/UNKNOWN melaporkan versi BakaSU; KernelSU resmi tetap lewat XXSU.
+          for pat, mac_x, mac_b in (
+                  (r"\tcase KSU_MANAGER_XXSU:\n\tdefault:\n\t\treturn KERNEL_SU_VERSION;\n", "KERNEL_SU_VERSION", "KSU_BKSU_VERSION"),
+                  (r"\tcase KSU_MANAGER_XXSU:\n\tdefault:\n\t\treturn KERNEL_SU_VERSION_TAG;\n", "KERNEL_SU_VERSION_TAG", "KSU_BKSU_TAG"),
+                  (r"\tcase KSU_MANAGER_XXSU:\n\tdefault:\n\t\treturn KSU_VERSION_FULL;\n", "KSU_VERSION_FULL", "KSU_BKSU_VERSION_FULL")):
+              s = sub(s, pat, "\tcase KSU_MANAGER_XXSU:\n\t\treturn " + mac_x + ";\n\tdefault:\n\t\treturn " + mac_b + ";\n", "default->BakaSU " + mac_b)
           save(p, s)
 
           p = "KernelSU/kernel/manager/throne_tracker.c"; s = load(p)
           s = sub(s, r"^#define test_extra_pkgs\(tgt\) \\\n.*?is_sukisu_apk\(tgt\)\)\n",
-                  "#define test_extra_pkgs(tgt) \\\n\t(is_kowsu_apk(tgt) || is_finasu_apk(tgt))\n", "test_extra_pkgs")
+                  "#define test_extra_pkgs(tgt) \\\n\t(is_bksu_apk(tgt) || is_sukisu_apk(tgt) || is_kowsu_apk(tgt) || is_finasu_apk(tgt) || !strncmp((tgt), \"com.midori.supermanager\", KSU_MAX_PACKAGE_NAME))\n", "test_extra_pkgs")
           # Mahkotai hanya paket milik APK yang tanda tangannya sudah lolos (bukan paket pertama yang namanya cocok).
           s = sub(s, r"^\tlist_for_each_entry \(np, list, list\) \{\n\t\tif \(test_extra_pkgs\(np->package\) \|\| strncmp\(np->package, KSU_PACKAGE_NAME, KSU_MAX_PACKAGE_NAME\) == 0\) \{\n",
           '''	char dir[DATA_PATH_LEN];
@@ -1896,8 +2116,44 @@ jobs:
           s = sub(s, r"^\$\(info -- KernelSU tag:",
            'ccflags-y += -DKSU_KOWSU_VERSION=$(KSU_KOWSU_VERSION) -DKSU_KOWSU_TAG=\\"$(KSU_KOWSU_TAG)\\" \\\n'
            '                -DKSU_KOWSU_VERSION_FULL=\\"$(KSU_KOWSU_VERSION_FULL)\\"\n\n$(info -- KernelSU tag:', "Makefile info")
+          s = s.replace("$(info -- KernelSU tag:", "ccflags-y += -DKSU_MIDORI_VERSION=$(KSU_MIDORI_VERSION) -DKSU_MIDORI_TAG=\\\"$(KSU_MIDORI_TAG)\\\" \\\n                -DKSU_MIDORI_VERSION_FULL=\\\"$(KSU_MIDORI_VERSION_FULL)\\\"\n\n$(info -- KernelSU tag:", 1)
+          if "KSU_MIDORI_VERSION" not in s: die("ccflags MidoriSU tidak terpasang di Makefile")
           save(p, s)
-          print("Patch multi-manager (KernelSU, KowSU, FinaSU) diterapkan")
+          # Hilangkan akhiran "-dirty" dari SHA commit driver (perubahan workflow ini membuat repo KernelSU 'dirty').
+          import glob
+          for dp in ("KernelSU/kernel/Makefile", "KernelSU/kernel/Kbuild"):
+              try: t = load(dp)
+              except FileNotFoundError: continue
+              t2 = t.replace("$(KSU_COMMIT_SHA)-dirty", "$(KSU_COMMIT_SHA)")
+              if t2 != t: save(dp, t2); print("hapus -dirty:", dp)
+          print("Patch multi-manager (BakaSU, SukiSU Nova, MidoriSU, KernelSU, KowSU, FinaSU) diterapkan")
+
+          # Perluas selinux_hide: seed tipe/aturan tambahan ke daftar runtime driver (setara selinux_hide_expand.sh LineageOS,
+          # versi untuk driver AmbadeuZ yang memakai daftar dinamis, bukan selinux_hide_auto.c).
+          import os
+          if os.environ.get("SELINUX_HIDE_EXPAND") == "true":
+              p = "KernelSU/kernel/feature/selinux_hide.c"; s = load(p)
+              s = sub(s, r"^\tksu_add_shit_to_list\(KSU_SEPOLICY_CMD_TYPE, ksu_file_args\);\n",
+              '''	ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ksu_file_args);
+
+          	{
+          		static const char * const extra_hide_types[] = {
+          			"magisk", "magisk_file", "lsposed_file", "droidspacesd",
+          			"msd_app", "msd_daemon", "xposed_data", "xposed_file",
+          			"adbroot", "zygisk_file", "yukizygisk_file", "kp", NULL
+          		};
+          		const char *shell_su_args[] = { "shell", "su", NULL };
+          		int ei;
+
+          		for (ei = 0; extra_hide_types[ei]; ei++) {
+          			const char *ea[] = { extra_hide_types[ei], NULL };
+          			ksu_add_shit_to_list(KSU_SEPOLICY_CMD_TYPE, ea);
+          		}
+          		ksu_add_shit_to_list(KSU_SEPOLICY_CMD_NORMAL_PERM, shell_su_args);
+          	}
+          ''', "selinux_hide seed")
+              save(p, s)
+              print("selinux_hide: tipe/aturan tambahan di-seed")
           PYMULTI
           {
             echo "KSU_COMMIT=${KSU_COMMIT}"
@@ -1909,6 +2165,353 @@ jobs:
           test -f drivers/kernelsu/Kconfig
           test -f drivers/kernelsu/ksu.c
 
+      - name: Terapkan selinux_hide_expand (LineageOS) ke driver KSU
+        if: ${{ env.SELINUX_HIDE_EXPAND == 'true' }}
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          cat > /tmp/selinux_hide_expand.sh <<'SELHIDE_EOF'
+          #!/usr/bin/env bash
+          # SPDX-License-Identifier: GPL-2.0
+          #
+          # selinux_hide_expand.sh - block privileged SELinux context probes from
+          # application UIDs in KernelSU's selinux_hide feature.
+          #
+          # The patch adds guards that make the backup-policy fallback refuse to answer
+          # for privileged domains, so an app (uid >= 10000) cannot deduce the hidden
+          # SELinux state through /sys/fs/selinux, /proc/self/attr/current, or the
+          # App Zygote NETLINK_SELINUX socket security.selinux setxattr path:
+          #   - my_write_context(): reject blocked privileged contexts
+          #   - my_write_access():  reject "u:r:shell:s0" + "u:r:su:s0",
+          #                         "u:r:fsck_untrusted:s0", and blocked contexts
+          #   - ksu_handle_selinux_setprocattr(): reject blocked contexts
+          #   - ksu_handle_selinux_inode_setxattr(): reject blocked contexts before
+          #     context conversion (covers the socket setxattr probe added by
+          #     DuckDetector commit 51972c08354ef977e0f5423a97ebeafa441be58c)
+          #
+          # Blocked contexts: ksu/ksu_file, magisk/magisk_file, lsposed_file,
+          # droidspacesd, msd_app/msd_daemon, xposed_data/xposed_file, adbroot,
+          # zygisk_file, yukizygisk_file, kp.
+          #
+          # It also keeps the KSU commit SHA free of the "-dirty" suffix.
+          #
+          # Usage:
+          #   scripts/patch/selinux_hide_expand.sh [--check|--revert] <tree>
+          #
+          # <tree> is either the kernel source root (KernelSU is cloned at
+          # <tree>/KernelSU and symlinked as drivers/kernelsu) or the KernelSU repo
+          # root itself.
+          set -euo pipefail
+
+          usage() {
+              cat <<'EOF'
+          Usage: selinux_hide_expand.sh [--check|--revert] <tree>
+
+            (no option)  apply the SELinux context guards
+            --check      report whether the guards are fully in place; no changes
+            --revert     remove the guards again
+
+          <tree> is the kernel source root (contains KernelSU/) or the KernelSU repo
+          root (contains kernel/Kbuild).
+
+          Examples:
+            scripts/patch/selinux_hide_expand.sh /path/to/kernel
+            scripts/patch/selinux_hide_expand.sh --check /path/to/kernel/KernelSU
+            scripts/patch/selinux_hide_expand.sh --revert /path/to/kernel
+
+          Rebuild and flash the kernel after applying.  A backup of each edited file is
+          written next to it as *.selinux_hide.bak.
+          EOF
+          }
+
+          MODE=apply
+          KDIR=
+          while [ $# -gt 0 ]; do
+              case "$1" in
+                  --check) MODE=check ;;
+                  --revert) MODE=revert ;;
+                  -h|--help) usage; exit 0 ;;
+                  --*) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
+                  *)
+                      if [ -n "$KDIR" ]; then
+                          echo "error: only one tree may be given" >&2
+                          exit 2
+                      fi
+                      KDIR=$1
+                      ;;
+              esac
+              shift
+          done
+
+          if [ -z "$KDIR" ]; then
+              usage >&2
+              exit 2
+          fi
+          if [ ! -d "$KDIR" ]; then
+              echo "error: '$KDIR' is not a directory" >&2
+              exit 1
+          fi
+          if ! command -v patch >/dev/null 2>&1; then
+              echo "error: patch is required to apply the changes" >&2
+              exit 1
+          fi
+
+          KDIR=$(cd "$KDIR" && pwd -P)
+          KSU_ROOT=
+          for candidate in "$KDIR" "$KDIR/KernelSU"; do
+              if [ -f "$candidate/kernel/Kbuild" ] &&
+                 [ -f "$candidate/kernel/feature/selinux_hide/selinux_hide_auto.c" ]; then
+                  KSU_ROOT=$candidate
+                  break
+              fi
+          done
+          if [ -z "$KSU_ROOT" ] && [ -e "$KDIR/drivers/kernelsu" ]; then
+              # drivers/kernelsu -> KernelSU/kernel
+              candidate=$(dirname "$(realpath "$KDIR/drivers/kernelsu")")
+              if [ -f "$candidate/kernel/Kbuild" ] &&
+                 [ -f "$candidate/kernel/feature/selinux_hide/selinux_hide_auto.c" ]; then
+                  KSU_ROOT=$candidate
+              fi
+          fi
+          if [ -z "$KSU_ROOT" ]; then
+              echo "error: KernelSU tree not found under '$KDIR'" >&2
+              echo "       expected kernel/feature/selinux_hide/selinux_hide_auto.c" >&2
+              exit 1
+          fi
+
+          PATCH_FILE=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_patch.XXXXXX")
+          trap 'rm -f "$PATCH_FILE"' EXIT
+
+          cat > "$PATCH_FILE" <<'EOF'
+          diff --git a/kernel/Kbuild b/kernel/Kbuild
+          index b637cd8e..08b27cdb 100644
+          --- a/kernel/Kbuild
+          +++ b/kernel/Kbuild
+          @@ -82,7 +82,7 @@ KSU_VERSION := $(shell expr 30000 + $(KSU_LOCAL_VERSION) + 700)
+           KSU_TAG_NAME    := $(shell cd $(KSU_SRC); $(GIT_BIN) describe --abbrev=0 --tags 2>/dev/null || echo "v4.1.0")
+           KSU_COMMIT_SHA  := $(shell cd $(KSU_SRC); $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")
+           ifneq ($(shell cd $(KSU_SRC); $(GIT_BIN) diff-index --quiet HEAD; echo $$?),0)
+          -KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)-dirty
+          +KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)
+           endif
+           KSU_BRANCH_NAME := $(shell cd $(KSU_SRC); $(GIT_BIN) branch --show-current 2>/dev/null || echo "unknown")
+           
+          diff --git a/kernel/feature/selinux_hide/selinux_hide_auto.c b/kernel/feature/selinux_hide/selinux_hide_auto.c
+          index a37b1d0c..e571f2b4 100644
+          --- a/kernel/feature/selinux_hide/selinux_hide_auto.c
+          +++ b/kernel/feature/selinux_hide/selinux_hide_auto.c
+          @@ -188,6 +188,57 @@ static write_op_fn orig_context_write, orig_access_write;
+               #endif
+           // clang-format on
+           
+          +static const char *const ksu_selinux_hide_blocked_contexts[] = {
+          +    "u:r:ksu:s0",
+          +    "u:object_r:ksu_file:s0",
+          +    "u:r:magisk:s0",
+          +    "u:object_r:magisk_file:s0",
+          +    "u:object_r:lsposed_file:s0",
+          +    "u:r:droidspacesd:s0",
+          +    "u:r:msd_app:s0",
+          +    "u:r:msd_daemon:s0",
+          +    "u:object_r:xposed_data:s0",
+          +    "u:r:adbroot:s0",
+          +    "u:object_r:xposed_file:s0",
+          +    "u:object_r:zygisk_file:s0",
+          +    "u:object_r:yukizygisk_file:s0",
+          +    "u:r:kp:s0",
+          +};
+          +
+          +static bool ksu_selinux_hide_blocked_context(const void *value, size_t size)
+          +{
+          +    const char *context = (const char *)value;
+          +    size_t context_len, i;
+          +
+          +    if (!context || !size)
+          +        return false;
+          +
+          +    context_len = strnlen(context, size);
+          +    for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
+          +        const char *blocked = ksu_selinux_hide_blocked_contexts[i];
+          +        size_t blocked_len = strlen(blocked);
+          +
+          +        if (context_len >= blocked_len && !memcmp(context, blocked, blocked_len) &&
+          +            (context_len == blocked_len || context[blocked_len] == ':'))
+          +            return true;
+          +    }
+          +    return false;
+          +}
+          +
+          +static bool ksu_selinux_hide_blocked_context_text(const char *text, size_t size)
+          +{
+          +    size_t i;
+          +
+          +    if (!text || !size)
+          +        return false;
+          +
+          +    for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
+          +        if (strnstr(text, ksu_selinux_hide_blocked_contexts[i], size))
+          +            return true;
+          +    }
+          +    return false;
+          +}
+          +
+           static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+           {
+               // apply to all app uids
+          @@ -208,6 +259,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+               if (length) {
+                   goto out;
+               }
+          +    if (ksu_selinux_hide_blocked_context_text(buf, size)) {
+          +        length = -EINVAL;
+          +        goto out;
+          +    }
+           
+               length = security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &len);
+               if (length)
+          @@ -217,6 +272,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+                                                    NULL);
+               if (length)
+                   goto out;
+          +    if (ksu_selinux_hide_blocked_context_text(buf, size)) {
+          +        length = -EINVAL;
+          +        goto out;
+          +    }
+           
+               length = ksu_security_sid_to_context(backup_policydb, backup_sidtab, sid, &canon, &len);
+               if (length)
+          @@ -250,6 +309,12 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
+               struct av_decision avd;
+               ssize_t length;
+           
+          +    if ((strnstr(buf, "u:r:shell:s0", size) && strnstr(buf, "u:r:su:s0", size)) ||
+          +        strnstr(buf, "u:r:fsck_untrusted:s0", size) || ksu_selinux_hide_blocked_context_text(buf, size)) {
+          +        length = -EINVAL;
+          +        goto out;
+          +    }
+          +
+               length = ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
+               if (length)
+                   goto out;
+          @@ -381,6 +446,11 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
+                   if (error) {
+                       return error;
+                   }
+          +        // Reject hidden privileged contexts only after the same backup-policy
+          +        // parse an invalid context takes, so rejection timing stays symmetric.
+          +        if (ksu_selinux_hide_blocked_context(str, size)) {
+          +            return -EINVAL;
+          +        }
+               }
+           
+               new = prepare_creds();
+          @@ -484,6 +554,14 @@ int __nocfi ksu_handle_selinux_inode_setxattr(struct dentry *dentry, const char
+           #endif
+                   goto call_orig;
+           
+          +    // App Zygote NETLINK_SELINUX socket context probes reach this hook via
+          +    // setxattr("/proc/self/fd/<fd>", "security.selinux", ...). Hide privileged
+          +    // contexts as nonexistent before validating against the backup policy,
+          +    // otherwise contexts present in the original ROM policy (e.g. adbroot)
+          +    // still yield EACCES and disclose their existence.
+          +    if (ksu_selinux_hide_blocked_context(value, size))
+          +        return -EINVAL;
+          +
+               sbsec = ksu_selinux_superblock(inode->i_sb);
+           #ifdef SBLABEL_MNT
+               if (!(sbsec->flags & SBLABEL_MNT))
+          EOF
+
+          dry_run() {
+              local direction=$1
+              if [ "$direction" = reverse ]; then
+                  patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward --dry-run < "$PATCH_FILE" >/dev/null 2>&1
+              else
+                  patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward --dry-run < "$PATCH_FILE" >/dev/null 2>&1
+              fi
+          }
+
+          backup_opts=(-b -z .selinux_hide.bak)
+          if [ "$MODE" = check ]; then
+              if dry_run reverse; then
+                  echo "check: guards are fully applied in $KSU_ROOT"
+                  exit 0
+              fi
+              if dry_run forward; then
+                  echo "check: guards are not applied in $KSU_ROOT"
+                  exit 1
+              fi
+              echo "check: tree does not match the expected patched or unpatched state" >&2
+              exit 1
+          fi
+
+          if [ "$MODE" = apply ]; then
+              if dry_run reverse; then
+                  echo "already applied; nothing to do"
+                  exit 0
+              fi
+              if ! dry_run forward; then
+                  echo "error: patch does not apply cleanly; the tree may already be partially patched" >&2
+                  exit 1
+              fi
+              patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
+              echo "applied; rebuild the kernel and flash it"
+              exit 0
+          fi
+
+          if dry_run reverse; then
+              patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
+              echo "reverted; rebuild the kernel and flash it"
+              exit 0
+          fi
+          if dry_run forward; then
+              echo "not applied; nothing to do"
+              exit 0
+          fi
+          echo "error: patch cannot be reverted cleanly; the tree may have local changes" >&2
+          exit 1
+          SELHIDE_EOF
+          chmod +x /tmp/selinux_hide_expand.sh
+          # Skrip resmi butuh kernel/Kbuild + kernel/feature/selinux_hide/selinux_hide_auto.c (driver tipe upstream).
+          if [ -f KernelSU/kernel/Kbuild ] && [ -f KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c ]; then
+            echo "== Driver bertipe selinux_hide_auto.c: jalankan selinux_hide_expand.sh apa adanya =="
+            if /tmp/selinux_hide_expand.sh "$PWD/KernelSU" && /tmp/selinux_hide_expand.sh --check "$PWD/KernelSU"; then
+              echo "SELINUX_HIDE_GUARDS=skrip-resmi" >> "$GITHUB_ENV"; exit 0
+            fi
+            echo "::warning::selinux_hide_expand.sh tidak bisa diterapkan bersih pada driver ini (kode driver beda dari yang diharapkan skrip); lanjut dengan seed daftar tipe"
+          fi
+          # Driver AmbadeuZ memakai daftar dinamis (selinux_hide.c). Daftar tipe sudah di-seed di langkah setup driver.
+          # Di sini hunk C dari skrip (guard my_write_context/my_write_access/setprocattr/setxattr) dicoba pada file driver
+          # yang memuat fungsi yang sama; bila konteks tidak cocok, guard dilewati dengan peringatan (build tidak gagal).
+          python3 - <<'PYSEL'
+          import re, subprocess, glob, os, sys
+          t = open("/tmp/selinux_hide_expand.sh", encoding="utf-8").read()
+          m = re.search(r"cat > \"\$PATCH_FILE\" <<'EOF'\n(.*?)\nEOF\n", t, re.S)
+          parts = m.group(1).split("diff --git ")
+          cpart = [p for p in parts if "selinux_hide_auto.c" in p.split("\n", 1)[0]]
+          if len(cpart) != 1:
+              print("::warning::hunk C selinux_hide tidak ditemukan di skrip"); open("/tmp/selhide.status", "w").write("seed-saja"); sys.exit(0)
+          target = None
+          for f in glob.glob("KernelSU/kernel/**/*.c", recursive=True):
+              b = open(f, encoding="utf-8", errors="replace").read()
+              if "ksu_handle_selinux_inode_setxattr" in b and "my_write_context" in b:
+                  target = f[len("KernelSU/"):]; break
+          if not target:
+              print("::warning::file driver dengan my_write_context + ksu_handle_selinux_inode_setxattr tidak ditemukan; hanya seed daftar tipe yang dipakai")
+              open("/tmp/selhide.status", "w").write("seed-saja"); sys.exit(0)
+          body = cpart[0].replace("kernel/feature/selinux_hide/selinux_hide_auto.c", target)
+          open("/tmp/selhide_c.patch", "w", encoding="utf-8").write("diff --git " + body.rstrip("\n") + "\n")
+          args = ["patch", "-p1", "-d", "KernelSU", "--batch", "--fuzz=0", "--forward"]
+          dry = subprocess.run(args + ["--dry-run", "-i", "/tmp/selhide_c.patch"], capture_output=True, text=True)
+          if dry.returncode != 0:
+              print(dry.stdout[-1500:]); print("::warning::hunk selinux_hide tidak cocok dengan " + target + " (kode driver berbeda dari LineageOS); hanya seed daftar tipe yang dipakai")
+              open("/tmp/selhide.status", "w").write("seed-saja"); sys.exit(0)
+          subprocess.run(args + ["-i", "/tmp/selhide_c.patch"], check=True)
+          print("::notice::guard selinux_hide_expand diterapkan ke " + target)
+          open("/tmp/selhide.status", "w").write("seed+guard")
+          PYSEL
+          echo "SELINUX_HIDE_GUARDS=$(cat /tmp/selhide.status 2>/dev/null || echo seed-saja)" >> "$GITHUB_ENV"
+
       - name: Cek versi manager vs upstream (informasi, tidak menggagalkan build)
         run: |
           set +e
@@ -1917,7 +2520,7 @@ jobs:
           # Driver melaporkan nilai yang dikunci di env VER_*. Langkah ini hanya membandingkan VER_* dengan upstream
           # dan memberi peringatan bila tidak cocok dengan rilis terakhir maupun HEAD (peringatan, bukan error).
           cmp_ver() {
-            local name="$1" url="$2" have="$3" tag_have="$4" d tag tag_n head_n head_d
+            local name="$1" url="$2" have="$3" tag_have="$4" base="${5:-30000}" d tag tag_n head_n head_d
             d="$(mktemp -d)"
             if ! git clone -q --bare --filter=blob:none "$url" "$d" 2>/dev/null; then
               echo "::warning::${name}: repo upstream tidak bisa diambil, pengecekan versi dilewati"; rm -rf "$d"; return 0
@@ -1927,16 +2530,19 @@ jobs:
             tag="$(git -C "$d" describe --tags --abbrev=0 HEAD 2>/dev/null)"
             tag_n="$(git -C "$d" rev-list --count "$tag" 2>/dev/null)"
             printf '%-8s dikunci=%s (%s) | rilis %s=%s | HEAD %s=%s\n' "$name" "$have" "$tag_have" \
-              "${tag:-?}" "$((30000 + ${tag_n:-0}))" "$head_d" "$((30000 + ${head_n:-0}))"
-            if [ "$have" != "$((30000 + ${head_n:-0}))" ] && [ "$have" != "$((30000 + ${tag_n:-0}))" ]; then
+              "${tag:-?}" "$((base + ${tag_n:-0}))" "$head_d" "$((base + ${head_n:-0}))"
+            if [ "$have" != "$((base + ${head_n:-0}))" ] && [ "$have" != "$((base + ${tag_n:-0}))" ]; then
               echo "::warning::${name}: versi dikunci ${have} tidak sama dengan rilis terakhir (${tag}) maupun HEAD (${head_d}). Samakan VER_* dengan versionCode APK manager yang dipasang."
             fi
             rm -rf "$d"
           }
           echo "== Versi manager (= versi ksud di dalam APK) yang dikunci vs upstream =="
+          cmp_ver BakaSU   https://github.com/Baka-SU/BakaSU.git    "$VER_BAKASU_CODE" "$VER_BAKASU_FULL" 30700
+          echo "SukiSU Nova: dikunci=${VER_SUKISU_CODE} (${VER_SUKISU_FULL}); rumus versi Nova belum diketahui, dicocokkan lewat APK (libksud), bukan repo upstream"
           cmp_ver KernelSU https://github.com/tiann/KernelSU.git    "$VER_KSU_CODE"    "$VER_KSU_FULL"
           cmp_ver KowSU    https://github.com/KOWX712/KernelSU.git  "$VER_KOWSU_CODE"  "$VER_KOWSU_FULL"
           cmp_ver FinaSU   https://github.com/LyraVoid/FinaSU.git   "$VER_FINASU_CODE" "$VER_FINASU_FULL"
+          echo "MidoriSU: dikunci=${VER_MIDORI_CODE} (${VER_MIDORI_TAG}); repo upstream tidak diketahui, dicocokkan lewat APK (libksud)"
           exit 0
 
       - name: Pastikan SUSFS bawaan driver lengkap (tanpa patch sisi-KernelSU eksternal)
@@ -2125,7 +2731,7 @@ jobs:
           tail -30 kernel/kallsyms.c
           grep -n 'kallsyms_on_each_symbol' include/linux/kallsyms.h || echo "(tidak dideklarasikan di kallsyms.h; driver mendeklarasikan sendiri)"
 
-      - name: Setup NoMount (v2.3.1)
+      - name: Setup NoMount (v2.4.0)
         if: ${{ env.NOMOUNT_ENABLE == 'true' }}
         working-directory: kernel
         run: |
@@ -2133,15 +2739,22 @@ jobs:
           # Cara yang sama dengan build munch (terbukti jalan di 4.19): setup.sh resmi dari TAG yang sama
           # dengan versi yang dipasang (bukan branch dev). Script membuat symlink fs/nomount -> NoMount/kernel/src
           # dan memasang Kconfig/Makefile. Kernel 4.19 legacy: LKM tidak bisa dipakai, wajib built-in.
-          curl -fLSs -o /tmp/nomount-setup.sh \
-            "https://raw.githubusercontent.com/maxsteeel/nomount/${NOMOUNT_TAG}/kernel/setup.sh"
+          NM_OK=0
+          for n in 1 2 3; do
+            if curl -fLSs -o /tmp/nomount-setup.sh \
+                 "https://raw.githubusercontent.com/maxsteeel/nomount/${NOMOUNT_TAG}/kernel/setup.sh"; then NM_OK=1; break; fi
+            echo "::warning::unduh setup.sh NoMount percobaan $n/3 gagal"; sleep $((n*5))
+          done
+          [ "$NM_OK" = 1 ] || { echo "::error::setup.sh NoMount ${NOMOUNT_TAG} tidak bisa diunduh. Cek https://github.com/maxsteeel/nomount/releases/tag/${NOMOUNT_TAG}"; exit 1; }
           sh /tmp/nomount-setup.sh "${NOMOUNT_TAG}"
 
           echo "== NoMount yang terpasang =="
           git -C NoMount describe --tags --always
 
           test -L fs/nomount
-          test -f fs/nomount/nomount.c
+          ls fs/nomount/*.c >/dev/null 2>&1 || { echo "::error::fs/nomount tidak berisi source .c (struktur NoMount ${NOMOUNT_TAG} berubah?)"; ls -la fs/nomount/ || true; exit 1; }
+          test -f fs/nomount/Kconfig || { echo "::error::fs/nomount/Kconfig tidak ada"; exit 1; }
+          grep -qE '^config[[:space:]]+NOMOUNT[[:space:]]*$' fs/nomount/Kconfig || { echo "::error::simbol NOMOUNT tidak ada di fs/nomount/Kconfig"; cat fs/nomount/Kconfig; exit 1; }
           grep -q 'fs/nomount/Kconfig' fs/Kconfig
           grep -q 'CONFIG_NOMOUNT' fs/Makefile
           echo "::notice::NoMount ${NOMOUNT_TAG} terintegrasi"
@@ -2843,8 +3456,11 @@ jobs:
             LOCALVERSION=
             # Versi per manager (lihat env VER_*).
             KSU_VERSION="$VER_KSU_CODE" KSU_VERSION_TAG="$VER_KSU_TAG" KSU_VERSION_FULL="$VER_KSU_FULL"
+            KSU_BKSU_VERSION="$VER_BAKASU_CODE" KSU_BKSU_TAG="$VER_BAKASU_TAG" KSU_BKSU_VERSION_FULL="$VER_BAKASU_FULL"
+            KSU_SUKISU_VERSION="$VER_SUKISU_CODE" KSU_SUKISU_TAG="$VER_SUKISU_TAG" KSU_SUKISU_VERSION_FULL="$VER_SUKISU_FULL"
             KSU_KOWSU_VERSION="$VER_KOWSU_CODE" KSU_KOWSU_TAG="$VER_KOWSU_TAG" KSU_KOWSU_VERSION_FULL="$VER_KOWSU_FULL"
             KSU_FINASU_VERSION="$VER_FINASU_CODE" KSU_FINASU_TAG="$VER_FINASU_TAG" KSU_FINASU_VERSION_FULL="$VER_FINASU_FULL"
+            KSU_MIDORI_VERSION="$VER_MIDORI_CODE" KSU_MIDORI_TAG="$VER_MIDORI_TAG" KSU_MIDORI_VERSION_FULL="$VER_MIDORI_FULL"
             # Bungkam warning bawaan source/CIP yang tidak berbahaya (unused function/variable) dan warning libyaml di scripts/dtc.
             # HOSTCFLAGS hanya DITAMBAHKAN ke KBUILD_HOSTCFLAGS (tidak menimpa -O2 dsb).
             "KCFLAGS=-Wno-unused-function -Wno-unused-variable"
@@ -2955,7 +3571,7 @@ jobs:
             fi
           fi
 
-          # --- NoMount v2.2.0 (built-in) ---
+          # --- NoMount (built-in, tag dari env NOMOUNT_TAG) ---
           if [ "$NOMOUNT_ENABLE" = "true" ]; then
             scripts/config --file out/.config -e NOMOUNT
           fi
@@ -3334,7 +3950,8 @@ jobs:
           {
             echo "### Ringkasan konfigurasi"
             echo "- Upstream CIP: merge \`${CIP_MERGED:-tidak}\` (\`${CIP_BRANCH}\`${CIP_COMMIT:+ @ \`${CIP_COMMIT:0:8}\`})"
-            echo "- driver KSU: \`${KSU_LABEL:-$KSU_REF}\` (commit \`${KSU_COMMIT:0:8}\`), hook: \`${KSU_HOOK_MODE}\`, versi: KernelSU \`${VER_KSU_CODE}\`, KowSU \`${VER_KOWSU_CODE}\`, FinaSU \`${VER_FINASU_CODE}\`"
+            echo "- driver KSU: \`${KSU_LABEL:-$KSU_REF}\` (commit \`${KSU_COMMIT:0:8}\`), hook: \`${KSU_HOOK_MODE}\`, versi: BakaSU (utama) \`${VER_BAKASU_CODE}\`, SukiSU Nova \`${VER_SUKISU_CODE}\`, KernelSU \`${VER_KSU_CODE}\`, KowSU \`${VER_KOWSU_CODE}\`, FinaSU \`${VER_FINASU_CODE}\`, MidoriSU \`${VER_MIDORI_CODE}\`"
+            echo "- CAF: merge \`${CAF_MERGED:-tidak}\` (\`${CAF_TAG}\`${CAF_COMMIT:+ @ \`${CAF_COMMIT:0:8}\`}), selinux hide diperluas: \`${SELINUX_HIDE_EXPAND}\` (\`${SELINUX_HIDE_GUARDS:-seed}\`)"
             echo "- NoMount: \`${NOMOUNT_ENABLE}\` (\`${NOMOUNT_TAG}\`)"
             echo "- SUSFS: \`${SUSFS_ENABLE}\` (\`${SUSFS_VER:-tidak}\`, sisi-KernelSU: \`${SUSFS_GLUE:-tidak}\`), fgetpriority: \`${FGP_ENABLE}\` (\`${FGP_COMMIT:0:8}\`)"
             echo "- TCP default: \`$(sed -n 's/^CONFIG_DEFAULT_TCP_CONG=\"\(.*\)\"/\1/p' out/.config)\`, BBR: \`$(grep -q '^CONFIG_TCP_CONG_BBR=y' out/.config && echo aktif || echo mati)\`, fq: \`$(grep -q '^CONFIG_NET_SCH_FQ=y' out/.config && echo aktif || echo mati)\`, BORE: \`$([ -f kernel/sched/bore.c ] && echo ada || echo tidak-ada)\`"
@@ -3390,6 +4007,27 @@ jobs:
             || { echo "::error::simbol Maple tidak ada di System.map"; exit 1; }
           echo "::notice::Maple I/O scheduler terverifikasi di hasil build. Di ponsel: cat /sys/block/mmcblk0/queue/scheduler"
 
+      - name: Verifikasi zram lz4kd + lz4kdr ikut ter-link di kernel
+        if: ${{ env.ZRAM_LZ4KD_CHECK == 'ok' }}
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          for o in CONFIG_ZRAM CONFIG_ZSMALLOC CONFIG_CRYPTO_LZ4KD CONFIG_CRYPTO_LZ4KDR; do
+            grep -q "^${o}=y" out/.config || { echo "::error::${o} tidak aktif di out/.config"; exit 1; }
+            echo "OK      ${o}=y"
+          done
+          # Nama algoritma harus ada di image kernel (cra_name + backends[] zcomp).
+          for a in lz4kd lz4kdr; do
+            N="$(strings -a out/vmlinux | grep -cF "$a" || true)"
+            [ "${N:-0}" -ge 1 ] || { echo "::error::string \"$a\" tidak ada di vmlinux (alg tidak ter-link)"; exit 1; }
+            echo "OK      \"$a\" ada di vmlinux (${N}x)"
+          done
+          echo "== Simbol terkait di System.map =="; grep -iE 'lz4kd' out/System.map | head -12 || true
+          grep -q '"lz4kd"' drivers/block/zram/zcomp.c && grep -q '"lz4kdr"' drivers/block/zram/zcomp.c \
+            || { echo "::error::lz4kd/lz4kdr tidak ada di backends[] zcomp.c"; exit 1; }
+          echo "OK      zcomp.c: lz4kd + lz4kdr terdaftar di backends[]"
+          echo "- zram: \`lz4kd\` + \`lz4kdr\` ter-link dan terdaftar di zcomp (pilih lewat /sys/block/zram0/comp_algorithm)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Diagnosis driver KSU (informasi, tidak menggagalkan build)
         working-directory: kernel
         run: |
@@ -3411,13 +4049,40 @@ jobs:
           set -eo pipefail
           C=out/drivers/kernelsu/.ksu.o.cmd
           test -f "$C" || { echo "::error::$C tidak ada"; exit 1; }
-          for kv in "KSU_VERSION=$VER_KSU_CODE" "KSU_KOWSU_VERSION=$VER_KOWSU_CODE" "KSU_FINASU_VERSION=$VER_FINASU_CODE"; do
+          # Angka KSU di kernel harus = versionCode APK = versi ksud di APK, untuk TIAP manager (termasuk TAG dan FULL).
+          for kv in "KSU_BKSU_VERSION=$VER_BAKASU_CODE" "KSU_SUKISU_VERSION=$VER_SUKISU_CODE" "KSU_VERSION=$VER_KSU_CODE" "KSU_KOWSU_VERSION=$VER_KOWSU_CODE" "KSU_FINASU_VERSION=$VER_FINASU_CODE" "KSU_MIDORI_VERSION=$VER_MIDORI_CODE"; do
             grep -qE -- "-D${kv}( |\$)" "$C" || { echo "::error::-D${kv} tidak dipakai compiler"; exit 1; }
             echo "OK      ${kv}"
           done
-          # Manager menolak kernel bila UAPI berbeda (isManager butuh kernelUAPI == managerUAPI). Ketiga manager saat ini UAPI 7.
+          for kv in "KSU_BKSU_TAG=$VER_BAKASU_TAG" "KSU_SUKISU_TAG=$VER_SUKISU_TAG" "KSU_BKSU_VERSION_FULL=$VER_BAKASU_FULL" "KSU_SUKISU_VERSION_FULL=$VER_SUKISU_FULL" "KSU_MIDORI_TAG=$VER_MIDORI_TAG" "KSU_MIDORI_VERSION_FULL=$VER_MIDORI_FULL"; do
+            grep -qF -- "-D${kv%%=*}=\\\"${kv#*=}\\\"" "$C" || { echo "::error::-D${kv} tidak dipakai compiler"; exit 1; }
+            echo "OK      ${kv}"
+          done
+          # Kasus default (manager belum terdeteksi) = BakaSU, KernelSU resmi tetap lewat XXSU, dan semua manager terdeteksi.
+          A=KernelSU/kernel/manager/apk_sign.c
+          for m in BKSU SUKISU KOWSU FINASU MIDORISU; do
+            grep -q "return KSU_MANAGER_${m};" "$A" || { echo "::error::deteksi KSU_MANAGER_${m} hilang"; exit 1; }
+          done
+          [ "$(grep -c 'default:' "$A")" -ge 3 ] && grep -A1 'default:' "$A" | grep -q 'KSU_BKSU_VERSION' \
+            || { echo "::error::kasus default tidak mengarah ke versi BakaSU"; exit 1; }
+          echo "OK      BakaSU = manager utama (default), 6 manager terdeteksi lewat sertifikat"
+          grep -q 'com.midori.supermanager' drivers/kernelsu/manager/throne_tracker.c || { echo "::error::paket MidoriSU tidak terdaftar di throne_tracker.c"; exit 1; }
+          # Angka KSU (kernel) harus = angka KSUD (ksud di dalam APK) untuk tiap manager yang dijadikan acuan.
+          for pair in "BakaSU:$VER_BAKASU_CODE:$KSUD_BAKASU_CODE" "SukiSU-Nova:$VER_SUKISU_CODE:$KSUD_SUKISU_CODE" "MidoriSU:$VER_MIDORI_CODE:$KSUD_MIDORI_CODE"; do
+            IFS=: read -r nm ksu ksud <<< "$pair"
+            [ "$ksu" = "$ksud" ] || { echo "::error::${nm}: KSU kernel (${ksu}) != KSUD APK (${ksud})"; exit 1; }
+            echo "OK      ${nm}: KSU = KSUD = ${ksu}"
+          done
+          [ "$VER_BAKASU_FULL" = "$KSUD_BAKASU_FULL" ] || { echo "::error::BakaSU: string KSU (${VER_BAKASU_FULL}) != KSUD (${KSUD_BAKASU_FULL})"; exit 1; }
+          [ "$VER_SUKISU_FULL" = "$KSUD_SUKISU_FULL" ] || { echo "::error::SukiSU Nova: string KSU (${VER_SUKISU_FULL}) != KSUD (${KSUD_SUKISU_FULL})"; exit 1; }
+          echo "OK      string versi KSU = KSUD: BakaSU ${VER_BAKASU_FULL}, SukiSU Nova ${VER_SUKISU_FULL}"
+          if [ "$SELINUX_HIDE_EXPAND" = "true" ]; then
+            grep -q 'yukizygisk_file' KernelSU/kernel/feature/selinux_hide.c || { echo "::error::seed selinux_hide tidak terpasang"; exit 1; }
+            echo "OK      selinux_hide: tipe tambahan di-seed"
+          fi
+          # Manager menolak kernel bila UAPI berbeda (isManager butuh kernelUAPI == managerUAPI). Kelima manager saat ini UAPI 7.
           if grep -qE 'KERNEL_SU_UAPI_VERSION = 7;' KernelSU/uapi/supercall.h; then
-            echo "OK      UAPI 7 (sama dengan KernelSU, KowSU, FinaSU saat ini)"
+            echo "OK      UAPI 7 (sama dengan kelima manager saat ini)"
           else
             echo "::error::UAPI driver bukan 7"; exit 1
           fi
@@ -3571,4 +4236,4 @@ jobs:
           gh release create "$TAG" "${{ steps.pack.outputs.zip }}" \
             --repo "${{ github.repository }}" \
             --title "${{ inputs.kernel_name }} $TAG" \
-            --notes "Versi source: st${ST_VERSION}. Maya Kernel cherry-pick: ${MAYA_MERGE}. LTO: ${LTO_FINAL:-none}. Kernel whyred dari ${{ inputs.kernel_repo }} (${{ inputs.kernel_branch }}) + upstream CIP merge: ${CIP_MERGED:-tidak} ${CIP_COMMIT:+@ ${CIP_COMMIT:0:8}} + driver multi-manager @ ${KSU_COMMIT:0:8} (hook: ${KSU_HOOK_MODE}) + NoMount: ${NOMOUNT_ENABLE} (${NOMOUNT_TAG}, built-in) + SUSFS: ${SUSFS_ENABLE} (${SUSFS_VER:-tidak}, sisi-KernelSU: ${SUSFS_GLUE:-tidak}) + fgetpriority: ${FGP_ENABLE} (${FGP_COMMIT:0:8}, built-in) + Maple I/O: ${MAPLE_ENABLE}. Manager: KernelSU ${VER_KSU_CODE}, KowSU ${VER_KOWSU_CODE}, FinaSU ${VER_FINASU_CODE} (pasang satu saja)."
+            --notes "Versi source: st${ST_VERSION}. Maya Kernel cherry-pick: ${MAYA_MERGE}. LTO: ${LTO_FINAL:-none}. Kernel whyred dari ${{ inputs.kernel_repo }} (${{ inputs.kernel_branch }}) + upstream CIP merge: ${CIP_MERGED:-tidak} ${CIP_COMMIT:+@ ${CIP_COMMIT:0:8}} + driver multi-manager @ ${KSU_COMMIT:0:8} (hook: ${KSU_HOOK_MODE}) + NoMount: ${NOMOUNT_ENABLE} (${NOMOUNT_TAG}, built-in) + SUSFS: ${SUSFS_ENABLE} (${SUSFS_VER:-tidak}, sisi-KernelSU: ${SUSFS_GLUE:-tidak}) + fgetpriority: ${FGP_ENABLE} (${FGP_COMMIT:0:8}, built-in) + Maple I/O: ${MAPLE_ENABLE}. CAF: ${CAF_MERGED:-tidak} (${CAF_TAG}). Manager: BakaSU ${VER_BAKASU_CODE} (utama), SukiSU Nova ${VER_SUKISU_CODE}, KernelSU ${VER_KSU_CODE}, KowSU ${VER_KOWSU_CODE}, FinaSU ${VER_FINASU_CODE}, MidoriSU ${VER_MIDORI_CODE} (pasang satu saja)."
