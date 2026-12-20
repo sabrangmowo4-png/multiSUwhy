@@ -4,7 +4,7 @@ name: Whyred Kernel 4.19 - MultiSU + NoMount + CIP + BBR + BORE + Maple
 #
 # Root   : driver multi-manager AmbadeuZ/KernelSU (fork manipvlator/KernelSU), UAPI 7, hook tabel syscall + SUSFS.
 # Manager (pasang SATU saja pada satu waktu; APK dikenali dari sertifikatnya):
-#   BakaSU   v1.0.0 (35345)              com.resukisu.resukisu  (MANAGER UTAMA: dipakai bila manager belum terdeteksi)
+#   BakaSU   v1.0.0 (35346)              com.resukisu.resukisu  (MANAGER UTAMA: dipakai bila manager belum terdeteksi)
 #   SukiSU Nova v3.0.0-r1 (35196)        com.sukisu.nova  (fitur KPM Nova tidak didukung driver ini)
 #   KernelSU v3.3.2-8-gaa2bf79f (32775)  me.weishu.kernelsu
 #   KowSU    v3.3.2-33-g05fa1d8f (32800) com.kowx712.supermanager
@@ -14,6 +14,9 @@ name: Whyred Kernel 4.19 - MultiSU + NoMount + CIP + BBR + BORE + Maple
 # Versi driver yang dilaporkan otomatis mengikuti manager yang terdeteksi.
 # versionCode manager = versi ksud di APK-nya (sama-sama 30000 + jumlah commit repo masing-masing); dikunci di env VER_* dan
 # dibandingkan dengan upstream oleh langkah "Cek versi manager vs upstream". Perbarui VER_* bila APK manager diperbarui.
+# NOTE   : workflow_dispatch dibatasi 25 input oleh GitHub; file ini 21 input. cip_commit, st_version, maya_extra_commits,
+#          susfs_kernel_patch, fgetpriority_ref dipindah jadi nilai tetap di blok env (ubah langsung di sana bila perlu).
+# Maya   : input maya_mem_commits = memory tuning (kosong=commit terkunci, hash=dikunci sendiri, off=mati). Backport CodeLinaro tidak dipakai (whyred sudah membawa).
 # Langkah lain (CIP, Maya, Reflex/SSG, SUSFS Jack v2.4.0, NoMount, fgetpriority, BBR, BORE, Maple) sama seperti sebelumnya.
 
 on:
@@ -32,10 +35,6 @@ on:
         description: "Merge upstream CIP (linux-4.19.y-cip: 4.19.325 + backport keamanan CIP) ke tree sebelum patch lain. Konflik diselesaikan dengan versi tree. Butuh riwayat git upstream di tree; bila tidak ada, build berhenti dengan pesan jelas (matikan input ini untuk melewati)."
         type: boolean
         default: true
-      cip_commit:
-        description: "Kunci commit CIP (hash). Kosong = ujung terbaru linux-4.19.y-cip setiap kali build dijalankan (default, selalu commit terbaru). Isi hash untuk build yang bisa diulang persis sama."
-        default: ""
-        type: string
       merge_caf:
         description: "Merge tag CAF/CodeLinaro (msm-4.19) ke tree sesudah merge CIP. Konflik diselesaikan dengan versi tree. Build BERHENTI bila tag tidak bisa diambil; matikan input ini bila perlu."
         type: boolean
@@ -48,17 +47,12 @@ on:
         description: "Perluas daftar tipe SELinux yang disembunyikan (magisk, lsposed, zygisk, droidspaces, xposed, adbroot, kp, dll) + aturan shell->su."
         type: boolean
         default: true
-      st_version:
-        description: "Nomor versi source kernel (file localversion-st). KOSONG (default) = ikut nilai dari source asli (user-why-red) apa adanya, jadi selalu mengikuti commit terbaru mereka. Isi angka (mis. 21 = -st21) hanya untuk menimpa."
-        default: ""
-        required: false
-        type: string
       merge_maya:
         description: "Cherry-pick 3 commit Maya Kernel (anythinganywantanywere/android_kernel_xiaomi_sdm660_419: 93669a2, 7058745, 76f94db) ke tree, sesudah merge CIP. Konflik = build berhenti dengan daftar file konflik."
         type: boolean
         default: true
-      maya_extra_commits:
-        description: "Commit Maya Kernel TAMBAHAN, dipisah spasi, mis. Reflex governor dan LZO-RLE. Format: hash atau hash:SIMBOL (SIMBOL = CONFIG tanpa awalan CONFIG_ yang dibawa commit itu dan harus aktif, mis. abc1234:CPU_FREQ_GOV_REFLEX). Diambil dengan cherry-pick yang sama dengan 3 commit bawaan. Kosong = tidak ada tambahan."
+      maya_mem_commits:
+        description: "Cherry-pick Maya Kernel: memory tuning (1 commit terkunci dari branch sienna; backport CodeLinaro/CAF tidak dipasang karena whyred sudah membawa sendiri). KOSONG = pakai commit itu. Isi hash penuh (dipisah spasi) untuk menentukan sendiri, atau 'off' untuk mematikan langkah ini."
         default: ""
         required: false
         type: string
@@ -82,18 +76,10 @@ on:
         description: "Integrasikan SUSFS Jack v2.4.0 (patch kernel-side, tertanam di workflow ini) dan aktifkan 10 opsi CONFIG_KSU_SUSFS_*."
         type: boolean
         default: true
-      susfs_kernel_patch:
-        description: "Path patch SUSFS kernel-side 4.19 (Jack), tertanam di workflow ini."
-        default: "patches/susfs_patch_to_4.19.patch"
-        type: string
       enable_fgetpriority:
         description: "Pasang fgetpriority (aerath-stuff) built-in: sembunyikan hasil getpriority/setpriority/ioprio antar-aplikasi."
         type: boolean
         default: true
-      fgetpriority_ref:
-        description: "Commit/tag aerath-stuff/fgetpriority. Default = commit be4ea47 (v0.0.4). Kosong = ujung branch default (terbaru)."
-        default: "be4ea47fa651c80a068e477d5a3627270b7bd683"
-        type: string
       lto_mode:
         description: "Mode LTO. full (default, resep whyred: Full LTO + Polly; jika ditolak Kconfig otomatis coba ThinLTO lalu tanpa LTO + diagnosis di log). thin = ThinLTO. none = tanpa LTO."
         type: choice
@@ -158,9 +144,9 @@ env:
   KSU_HOOK_MODE: syscall_table
   # Versi per manager = versionCode / versionName APK. Ubah di sini bila APK manager diperbarui.
   # BakaSU = manager UTAMA (versi yang dilaporkan bila manager belum/tidak terdeteksi). versionCode = 30000 + jumlah commit + 700.
-  VER_BAKASU_CODE: "35345"
+  VER_BAKASU_CODE: "35346"
   VER_BAKASU_TAG: "v1.0.0"
-  VER_BAKASU_FULL: "1.0.0-4-g3048ad8f"
+  VER_BAKASU_FULL: "1.0.0-5-g477ae3f9"
   VER_SUKISU_CODE: "35196"
   VER_SUKISU_TAG: "v3.0.0-r1"
   VER_SUKISU_FULL: "manager-ci-4-g936ec8d0"
@@ -179,11 +165,11 @@ env:
   VER_MIDORI_TAG: "2026.12.13"
   VER_MIDORI_FULL: "2026.12.13-33840"
   # Versi ksud di dalam APK (diekstrak dari libksud.so tiap APK). WAJIB sama dengan versionCode = angka KSU di driver.
-  KSUD_BAKASU_CODE: "35345"
+  KSUD_BAKASU_CODE: "35346"
   KSUD_SUKISU_CODE: "35196"
   KSUD_MIDORI_CODE: "33840"
   # String versi ksud di dalam APK (libksud.so) = string versi yang dilaporkan driver (VER_*_FULL).
-  KSUD_BAKASU_FULL: "1.0.0-4-g3048ad8f"
+  KSUD_BAKASU_FULL: "1.0.0-5-g477ae3f9"
   KSUD_SUKISU_FULL: "manager-ci-4-g936ec8d0"
   ENABLE_MEMCG_PSI: ${{ inputs.enable_memcg_psi == true && 'true' || 'false' }}
   BBR_ENABLE: ${{ inputs.enable_bbr == false && 'false' || 'true' }}
@@ -204,20 +190,20 @@ env:
   CAF_COMMIT_HINT: "4e8073f7219f40dafea4bdfe6e88b2dcf82e092c"
   CAF_REPOS: "https://git.codelinaro.org/clo/la/kernel/msm-4.19.git https://git.codelinaro.org/clo/la/kernel/msm-4.19 https://source.codeaurora.org/quic/la/kernel/msm-4.19"
   # Kosong = ujung branch terbaru. Isi (input cip_commit) = kunci ke hash tertentu.
-  CIP_PIN: ${{ inputs.cip_commit }}
+  CIP_PIN: ""
   # Area yang dikustomisasi vendor/Starlight: SETELAH merge dikembalikan ke versi tree. Perubahan CIP di sini ditulis untuk kode
   # upstream polos dan tidak cocok dengan kode tree (terbukti: schedutil up/down_rate_limit_us, glink chinfo, mbcache e_flags).
   CIP_KEEP_TREE: "kernel/sched drivers/rpmsg include/linux/rpmsg.h include/linux/rpmsg fs/mbcache.c include/linux/mbcache.h fs/ext4/xattr.c fs/ext4/xattr.h fs/ext2/xattr.c drivers/soc/qcom drivers/staging drivers/gpu/msm drivers/media/platform/msm techpack arch/arm64/boot/dts arch/arm64/configs"
 
   # --- Versi source kernel (localversion-st) ---
   # Kosong = ikut localversion-st dari source asli (dibaca di langkah bump)
-  ST_VERSION: ${{ inputs.st_version }}
+  ST_VERSION: ""
 
   # --- Commit Maya Kernel (di-cherry-pick sesudah merge CIP; urutan otomatis menurut tanggal commit) ---
   MAYA_MERGE: ${{ inputs.merge_maya == false && 'false' || 'true' }}
   MAYA_REPO: https://github.com/anythinganywantanywere/android_kernel_xiaomi_sdm660_419
   MAYA_COMMITS_BASE: "93669a2a3dedcc238eae8085b90bddcd470e43c2 7058745cc9e1fa8b4f7d5afce748bda2c10c006e 76f94db92c4d0bd067934fa5c252049b14d9f324"
-  MAYA_EXTRA_COMMITS: ${{ inputs.maya_extra_commits }}
+  MAYA_EXTRA_COMMITS: ""
   # Opsi CONFIG dari commit Maya yang HARUS ikut ke defconfig target (commit Maya hanya mengubah whyred-perf_defconfig)
   MAYA_SYNC_SYMS_BASE: "CRYPTO_LZ4KD CRYPTO_LZ4KDR"
 
@@ -230,13 +216,29 @@ env:
   # Kosong = commit dicari otomatis. Isi hash (dipisah spasi) untuk menentukan sendiri.
   REFLEX_SSG_COMMITS: "745819666e08ce39573393543e771ac81bc31bce 6f095febed1f3f3038c317fb3256137798a78ab2"
 
+  # --- Maya Kernel: memory tuning (RystX) + LZO-RLE + backport CodeLinaro/Qualcomm c9 ---
+  # Hash commit TIDAK dikunci di sini (belum dikonfirmasi). Pemilihan otomatis: commit yang ada di branch Maya tetapi tidak di
+  # source asli, dan cocok salah satu pola di bawah. Daftar kandidat selalu dicetak di log; kunci lewat input maya_mem_commits.
+  MAYA_MEM_ENABLE: ${{ inputs.maya_mem_commits == 'off' && 'false' || 'true' }}
+  # Kosong (default) = pakai 1 commit terkunci di bawah, dari branch sienna Maya: memory tuning (6bbefae).
+  # Backport CodeLinaro 5.15 (d137e02) sengaja TIDAK dipakai: whyred sudah membawa sendiri. LZO-RLE sudah ada di source asli.
+  # Bila commit konflik, dilewati dengan peringatan (bukan menggagalkan build).
+  MAYA_MEM_COMMITS: ${{ inputs.maya_mem_commits || '6bbefae877480814a483e5e214011b7870052d9b' }}
+  MAYA_MEM_SOFT: ${{ inputs.maya_mem_commits == '' && 'true' || 'false' }}
+  MAYA_MEM_BRANCH: sienna
+  MAYA_MEM_AUTHOR: "RystX"
+  MAYA_MEM_GREP_LZO: "lzo-rle|lzo_rle|lzo rle"
+  MAYA_MEM_GREP_C9: "(^|[^0-9A-Za-z])c9([^0-9A-Za-z]|$)"
+  # Opsi CONFIG dari defconfig whyred (hasil commit di atas) yang ikut dibawa ke defconfig target; selain ini dicetak saja.
+  MAYA_MEM_CFG_ALLOW: "^(ZRAM|ZSMALLOC|ZPOOL|ZSWAP|Z3FOLD|SWAP|FRONTSWAP|CLEANCACHE|CRYPTO_(LZO|LZ4|LZ4HC|ZSTD|842|DEFLATE)|LZO_|LZ4_|ZSTD_|LRU_GEN|KSM|COMPACTION|MIGRATION|TRANSPARENT_HUGEPAGE|PAGE_|HUGETLB|CMA)"
+
   # --- NoMount (built-in, di-pin ke tag rilis v2.4.0) ---
   NOMOUNT_TAG: v2.4.0
   NOMOUNT_ENABLE: ${{ inputs.enable_nomount == false && 'false' || 'true' }}
 
   # --- SUSFS (Jack v2.4.0: patch kernel-side + skrip hook inline) + 10 opsi; sisi-KernelSU = bawaan driver multi-manager ---
   SUSFS_ENABLE: ${{ inputs.enable_susfs == false && 'false' || 'true' }}
-  SUSFS_KERNEL_PATCH: ${{ inputs.susfs_kernel_patch || 'patches/susfs_patch_to_4.19.patch' }}
+  SUSFS_KERNEL_PATCH: "patches/susfs_patch_to_4.19.patch"
   # Mode senyap: printk KernelSU dibungkam (KSU_NOPRINTK). 'false' untuk debug.
   # CATATAN: KSU_SUSFS_ENABLE_LOG sekarang SELALU aktif (SUSFS Jack v2.4.0 butuh makro SUSFS_LOGI_RL dari opsi itu;
   # tanpa log, fs/susfs.c gagal dikompilasi). Tidak mengubah fungsi hide SELinux.
@@ -246,7 +248,7 @@ env:
   # --- fgetpriority (aerath-stuff), built-in ---
   FGP_ENABLE: ${{ inputs.enable_fgetpriority == false && 'false' || 'true' }}
   FGP_REPO: https://github.com/aerath-stuff/fgetpriority
-  FGP_REF: ${{ inputs.fgetpriority_ref }}
+  FGP_REF: "be4ea47fa651c80a068e477d5a3627270b7bd683"
 
 jobs:
   build:
@@ -732,6 +734,149 @@ jobs:
             git grep -qE "^config[[:space:]]+${s}[[:space:]]*\$" -- '*Kconfig*' || { echo "::error::Kconfig ${s} tidak ada"; exit 1; }
           done
           echo "::notice::Reflex + SSG ter-backport"
+
+      - name: Backport Maya Kernel - memory tuning (RystX), LZO-RLE, CodeLinaro c9 (cherry-pick)
+        if: ${{ env.MAYA_MEM_ENABLE == 'true' }}
+        working-directory: kernel
+        env:
+          IN_BRANCH: ${{ inputs.kernel_branch }}
+          IN_DEFCONFIG: ${{ inputs.defconfig }}
+        run: |
+          set -eo pipefail
+          git config user.name "ci"; git config user.email "ci@local"
+          git remote get-url maya >/dev/null 2>&1 || git remote add maya "$MAYA_REPO"
+          retry() { local n; for n in 1 2 3; do "$@" && return 0; echo "::warning::percobaan $n/3 gagal: $*"; sleep $((n*10)); done; return 1; }
+          if [ -f .git/shallow ]; then retry git fetch -q --no-tags --unshallow origin "$IN_BRANCH" || true; fi
+          if [ -f .git/shallow ]; then retry git fetch -q --no-tags --unshallow maya "$MAYA_REF_BRANCH" || true; fi
+          retry git fetch -q --no-tags origin "+refs/heads/${IN_BRANCH}:refs/remotes/origin/${IN_BRANCH}"
+          retry git fetch -q --no-tags maya "+refs/heads/${MAYA_REF_BRANCH}:refs/remotes/maya/${MAYA_REF_BRANCH}"
+          retry git fetch -q --no-tags maya "+refs/heads/${MAYA_MEM_BRANCH}:refs/remotes/maya/${MAYA_MEM_BRANCH}"
+          REFM="refs/remotes/maya/${MAYA_REF_BRANCH}"
+          REFO="refs/remotes/origin/${IN_BRANCH}"
+          TARGET_DC="arch/arm64/configs/${IN_DEFCONFIG}"
+          [ -f "$TARGET_DC" ] || { echo "::error::defconfig target $TARGET_DC tidak ada"; exit 1; }
+
+          : > /tmp/mm-cand.txt
+          if [ -n "$MAYA_MEM_COMMITS" ]; then
+            MODE=pin
+            for H in $MAYA_MEM_COMMITS; do
+              [[ "$H" =~ ^[0-9a-fA-F]{7,40}$ ]] || { echo "::error::maya_mem_commits: '$H' bukan hash commit (7-40 hex)"; exit 1; }
+              FULL="$(git rev-parse -q --verify "${H}^{commit}" 2>/dev/null || true)"
+              [ -n "$FULL" ] || { echo "::error::commit $H tidak ditemukan di branch ${MAYA_REF_BRANCH}/${MAYA_MEM_BRANCH} Maya. Pakai hash penuh dari salah satu branch itu."; exit 1; }
+              echo "$FULL pin" >> /tmp/mm-cand.txt
+            done
+          else
+            MODE=auto
+            git log --no-merges --format='%H author' -i -E --author="$MAYA_MEM_AUTHOR" "$REFM" --not "$REFO" >> /tmp/mm-cand.txt
+            git log --no-merges --format='%H lzo-rle' -i -E --grep="$MAYA_MEM_GREP_LZO" "$REFM" --not "$REFO" >> /tmp/mm-cand.txt
+            git log --no-merges --format='%H c9' -i -E --grep="$MAYA_MEM_GREP_C9" "$REFM" --not "$REFO" >> /tmp/mm-cand.txt
+          fi
+          # gabungkan alasan per hash
+          awk '{r[$1]=r[$1] (r[$1]?",":"") $2} END{for(h in r) print h, r[h]}' /tmp/mm-cand.txt | sort -u > /tmp/mm-cand2.txt
+          cut -d' ' -f1 /tmp/mm-cand2.txt > /tmp/mm-hashes.txt
+
+          # commit yang sudah ditangani langkah lain tidak diambil lagi
+          SKIP_FULL=""
+          for h in $MAYA_COMMITS_BASE $REFLEX_SSG_COMMITS $MAYA_SSG_REF; do
+            f="$(git rev-parse -q --verify "${h}^{commit}" 2>/dev/null || true)"; [ -z "$f" ] || SKIP_FULL="$SKIP_FULL $f"
+          done
+          : > /tmp/mm-todo.txt
+          if [ -s /tmp/mm-hashes.txt ]; then
+            git rev-list --no-walk=sorted --reverse --stdin < /tmp/mm-hashes.txt > /tmp/mm-sorted.txt
+            while read -r C; do
+              [ -n "$C" ] || continue
+              case " $SKIP_FULL " in *" $C "*) echo "dilewati (sudah diambil langkah lain): ${C:0:8}"; continue ;; esac
+              if git merge-base --is-ancestor "$C" HEAD 2>/dev/null; then echo "sudah ada di tree: ${C:0:8}"; continue; fi
+              echo "$C" >> /tmp/mm-todo.txt
+            done < /tmp/mm-sorted.txt
+          fi
+          N="$(grep -c . /tmp/mm-todo.txt || true)"
+          echo "== Mode: ${MODE}. Kandidat commit Maya untuk memory/LZO-RLE/c9 (${N}) =="
+          while read -r C; do
+            [ -n "$C" ] || continue
+            WHY="$(grep "^$C " /tmp/mm-cand2.txt | cut -d' ' -f2)"
+            git log -1 --format="%h | %an | %cs | %s" "$C" | sed "s/\$/  [${WHY}]/"
+            git show --stat --format= "$C" | tail -1 | sed 's/^/        /'
+          done < /tmp/mm-todo.txt
+          if [ "$N" -eq 0 ]; then
+            if [ "$MODE" = pin ]; then echo "::error::semua commit di maya_mem_commits sudah ada/dilewati; kosongkan input atau ganti hash"; exit 1; fi
+            echo "::warning::Tidak ada commit Maya yang cocok dengan pola (author '${MAYA_MEM_AUTHOR}', grep LZO-RLE, grep c9). Langkah dilewati. Isi input maya_mem_commits dengan hash commit yang dimaksud."
+            echo "MAYA_MEM_PICKED=0" >> "$GITHUB_ENV"; exit 0
+          fi
+          [ "$N" -le 40 ] || { echo "::error::${N} commit kandidat terlalu banyak (maks 40): pola terlalu longgar. Isi maya_mem_commits dengan hash yang dimaksud."; exit 1; }
+
+          CFG_CHANGED=0
+          port_cfg() {
+            local C="$1" L SYM
+            git show --format= "$C" -- arch/arm64/configs | awk '/^\+\+\+ /{k=($0 ~ /whyred/)} k && /^\+(CONFIG_[A-Za-z0-9_]+=|# CONFIG_[A-Za-z0-9_]+ is not set)/' | sed 's/^+//' > /tmp/mm-cfg.txt || true
+            while IFS= read -r L; do
+              [ -n "$L" ] || continue
+              SYM="$(echo "$L" | sed -E 's/^# //; s/^CONFIG_//; s/[ =].*//')"
+              if ! echo "$SYM" | grep -qE "$MAYA_MEM_CFG_ALLOW"; then echo "    tidak dibawa ke target (di luar daftar memori): $L"; continue; fi
+              if ! git grep -qE "^[[:space:]]*(menu)?config[[:space:]]+${SYM}[[:space:]]*\$" -- '*Kconfig*'; then echo "    simbol tidak ada di Kconfig tree, dilewati: $L"; continue; fi
+              sed -i -E "/^(# )?CONFIG_${SYM}([= ]|$)/d" "$TARGET_DC"
+              echo "$L" >> "$TARGET_DC"; CFG_CHANGED=1
+              echo "    -> ${TARGET_DC}: $L"
+            done < /tmp/mm-cfg.txt
+          }
+
+          PRE_MM="$(git rev-parse HEAD)"
+          : > /tmp/mm-picked.txt
+          while read -r C; do
+            echo "== cherry-pick ${C:0:8} =="
+            if git cherry-pick -x "$C" >/tmp/mm-pick.log 2>&1; then
+              echo "$C" >> /tmp/mm-picked.txt; port_cfg "$C"; continue
+            fi
+            CONF="$(git diff --name-only --diff-filter=U)"
+            if [ -z "$CONF" ] && git diff --cached --quiet; then
+              git cherry-pick --skip >/dev/null 2>&1 || git cherry-pick --abort || true
+              echo "::warning::${C:0:8} kosong (perubahannya sudah ada di tree), dilewati"; continue
+            fi
+            if [ -n "$CONF" ] && ! echo "$CONF" | grep -qvE '^arch/arm64/configs/|\.md$|^build\.sh$'; then
+              # defconfig whyred / changelog / build.sh tidak dipakai build ini: ikut versi tree; opsi memorinya dibawa ke defconfig target
+              for F in $CONF; do
+                if git cat-file -e "HEAD:$F" 2>/dev/null; then git checkout --ours -- "$F"; git add -- "$F"; else git rm -q -f -- "$F"; fi
+              done
+              GIT_EDITOR=true git cherry-pick --continue >/dev/null 2>&1 || git cherry-pick --skip >/dev/null
+              echo "$C" >> /tmp/mm-picked.txt; port_cfg "$C"; continue
+            fi
+            tail -30 /tmp/mm-pick.log
+            echo "== File konflik =="; echo "$CONF"
+            git cherry-pick --abort || true
+            if [ "$MAYA_MEM_SOFT" = true ]; then echo "::warning::${C:0:8} konflik dengan tree (file: $(echo $CONF | tr '\n' ' ')), dilewati"; continue; fi
+            echo "::error::Cherry-pick ${C:0:8} konflik dengan tree. Kirim daftar file di atas; atau keluarkan hash itu dari maya_mem_commits; atau isi input maya_mem_commits dengan 'off'."
+            exit 1
+          done < /tmp/mm-todo.txt
+
+          if [ "$CFG_CHANGED" = 1 ]; then
+            git add -- "$TARGET_DC"
+            git commit -q -m "defconfig: port Maya memory/zram options to ${IN_DEFCONFIG}"
+          fi
+
+          # LZO-RLE: ikut aktif lewat CRYPTO_LZO (di Linux 5.1+ lzo-rle satu paket dengan lzo)
+          if [ -f crypto/lzo-rle.c ] || git grep -qE '"lzo-rle"' -- crypto drivers/block/zram; then
+            git grep -qE '^[[:space:]]*config[[:space:]]+CRYPTO_LZO[[:space:]]*$' -- '*Kconfig*' \
+              || { echo "::error::kode lzo-rle ada tetapi simbol CRYPTO_LZO tidak ada di Kconfig tree"; exit 1; }
+            if ! grep -qx 'CONFIG_CRYPTO_LZO=y' "$TARGET_DC"; then
+              sed -i -E '/^(# )?CONFIG_CRYPTO_LZO([= ]|$)/d' "$TARGET_DC"; echo 'CONFIG_CRYPTO_LZO=y' >> "$TARGET_DC"
+              git add -- "$TARGET_DC"; git commit -q -m "defconfig: enable CRYPTO_LZO (LZO-RLE) for ${IN_DEFCONFIG}"
+              echo "  ditambahkan ke ${TARGET_DC}: CONFIG_CRYPTO_LZO=y"
+            fi
+            echo "LZO_RLE=1" >> "$GITHUB_ENV"
+            echo "::notice::LZO-RLE ada di tree (crypto/lzo-rle) dan CRYPTO_LZO=y diminta"
+          else
+            echo "::warning::kode LZO-RLE (crypto/lzo-rle.c / nama \"lzo-rle\" di zram) TIDAK ditemukan setelah cherry-pick: commit LZO-RLE belum terambil. Isi maya_mem_commits dengan hash-nya."
+          fi
+
+          MARK="$(git diff "$PRE_MM" HEAD 2>/dev/null | grep -E '^\+(<<<<<<<|>>>>>>>) ' | head -5 || true)"
+          [ -z "$MARK" ] || { echo "$MARK"; echo "::error::Penanda konflik tertinggal"; exit 1; }
+          PICKED="$(grep -c . /tmp/mm-picked.txt || true)"
+          echo "MAYA_MEM_PICKED=${PICKED}" >> "$GITHUB_ENV"
+          {
+            echo "### Maya: memory tuning / LZO-RLE / c9 (${MODE})"
+            while read -r C; do [ -n "$C" ] && git log -1 --format='- `%h` %an: %s' "$C"; done < /tmp/mm-picked.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::${PICKED} commit Maya (memory/LZO-RLE/c9) terintegrasi"
 
       - name: Perbaiki label unthrottle_throttle yang hilang (kernel/sched/fair.c)
         working-directory: kernel
